@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Steward icon options, round two.
+"""Steward icon options, round two, and the proportion revisions of option A.
 
-Draws each option with pycairo at 1024x1024 (no SVG step, so strokes and round
-caps are real), makes the 256/64/32 px copies by downscaling the finished PNG
-with ImageMagick, and lays them out on one contact sheet (sheet.png).
+Draws each option with pycairo at 1024x1024 (strokes and round caps are real),
+makes the 256/64/32 px copies by downscaling the finished PNG with ImageMagick,
+and lays them out on contact sheets.
 
 Brand reference: engen-website favicon.svg and index.html.
   tile    #330D15, corner radius 22 of 100, transparent corners
@@ -11,7 +11,8 @@ Brand reference: engen-website favicon.svg and index.html.
           set 10 to the left; 5.5 between bars
   site    page #F6EFEE, ink #3C1019, on-light accent #B7364A, muted #8A666D
 
-Usage:  python3 make.py          the options in FINAL, their small copies, sheet.png
+Usage:  python3 make.py          the four options and sheet.png; the key
+                                 revisions A1-A3 as PNG and SVG, and A-revisions.png
         python3 make.py all      also the rejected sketches, into _work/
 """
 import math
@@ -31,6 +32,7 @@ ROSE = "#D24A5E"
 WHITE = "#F6EFEE"
 MUTED = "#8A666D"
 LISTING_DARK = "#1C1C1E"
+LISTING_LIGHT = "#FAFAF8"
 
 
 def rgb(h):
@@ -273,6 +275,140 @@ def key_ring(ctx):                  # at 32 px a rosette or a walking figure
     ring(ctx, cx, cy, R, thick, WHITE)
 
 
+# --------------------------------------------------------------------------
+# A, revised. Proportions of a real key: the bow is the largest part, a bare
+# shaft shows between the bow and the bit, the teeth are shorter than the bow
+# is wide, and the bit sits compact at the end of the shaft. The bit is still
+# the Engen mark's three bars: rose / off-white / rose, the middle one set back.
+#
+# One list of filled shapes feeds both the PNG (cairo) and the SVG, so the two
+# files of a variant cannot drift apart. The SVG uses fills only, no strokes.
+#
+#   D      bow outer diameter          t      bow ring thickness
+#   sw     shaft width                 bare   bare shaft from bow to first tooth
+#   th     tooth height                gap    gap between teeth
+#   long   outer teeth, past the shaft short  middle tooth, past the shaft
+#   tip    shaft past the last tooth   angle  degrees, clockwise; side -1 puts
+#                                             the teeth on the left
+# --------------------------------------------------------------------------
+KEY_REVISIONS = [
+    ("A1", dict(D=404, t=112, sw=110, bare=140, th=78, gap=28, long=194, short=126),
+     "Upright, bold",
+     "Bow 404, teeth 194, bare shaft 140. Bit flush with the end of the shaft."),
+    ("A2", dict(D=368, t=104, sw=100, bare=172, th=72, gap=24, long=164, short=106, tip=30),
+     "Upright, slender",
+     "Bow 368, teeth 164, bare shaft 172. Smaller bit, shaft tip past it."),
+    ("A3", dict(D=380, t=106, sw=104, bare=150, th=76, gap=28, long=176, short=114, tip=30,
+                angle=-30, side=-1),
+     "Leaning, 30 degrees",
+     "Bow 380, teeth 176, bare shaft 150. Bow top left, shaft tip past the bit."),
+]
+KEY_CURRENT_NOTE = "As picked: bow 320, teeth 292, bare shaft 84."
+
+
+def key_shapes(p):
+    """The key as filled shapes, centred on the tile.
+
+    Returns (shapes, pivot, angle): shapes in tile coordinates before the turn,
+    the bow centre they turn about, and the turn in degrees.
+    """
+    R, t, sw, th, gap = p["D"] / 2, p["t"], p["sw"], p["th"], p["gap"]
+    side, tip, angle = p.get("side", 1), p.get("tip", 0), p.get("angle", 0)
+    r = th * 4 / 15                             # the Engen bar's corner radius
+    y1 = R + p["bare"]
+    y_end = y1 + 3 * th + 2 * gap + tip
+    shapes = []                                 # bow centre at 0,0 for now
+    for i, (colour, length) in enumerate(((ROSE, p["long"]), (WHITE, p["short"]),
+                                          (ROSE, p["long"]))):
+        y = y1 + i * (th + gap)
+        if side > 0:
+            shapes.append(("rrect", 0, y, sw / 2 + length, th, (0, r, r, 0), colour))
+        else:
+            shapes.append(("rrect", -sw / 2 - length, y, sw / 2 + length, th, (r, 0, 0, r), colour))
+    tip_r = r if tip else 0                     # a flush bit keeps a square inner corner
+    corners = (0, 0, tip_r, r) if side > 0 else (0, 0, r, tip_r)
+    shapes.append(("rrect", -sw / 2, R - t / 2, sw, y_end - (R - t / 2), corners, WHITE))
+    shapes.append(("ring", 0, 0, R, t, WHITE))
+
+    c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+    xs, ys = [-R, R], [-R, R]                   # the bow, then every corner, turned
+    for _kind, x, y, w, h, _r, _colour in shapes[:-1]:
+        for px, py in ((x, y), (x + w, y), (x, y + h), (x + w, y + h)):
+            xs.append(px * c - py * s)
+            ys.append(px * s + py * c)
+    bx = S / 2 - (min(xs) + max(xs)) / 2
+    by = S / 2 - (min(ys) + max(ys)) / 2
+    placed = []
+    for sh in shapes:
+        if sh[0] == "ring":
+            placed.append(("ring", bx, by, sh[3], sh[4], sh[5]))
+        else:
+            placed.append(("rrect", sh[1] + bx, sh[2] + by) + sh[3:])
+    return placed, (bx, by), angle
+
+
+def draw_shapes(ctx, shapes, pivot, angle):
+    ctx.save()
+    ctx.translate(*pivot)
+    ctx.rotate(math.radians(angle))
+    ctx.translate(-pivot[0], -pivot[1])
+    for sh in shapes:
+        if sh[0] == "ring":
+            _kind, cx, cy, R, t, colour = sh
+            ctx.new_sub_path()
+            ctx.arc(cx, cy, R, 0, 2 * math.pi)
+            ctx.new_sub_path()
+            ctx.arc(cx, cy, R - t, 0, 2 * math.pi)
+            ctx.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+            fill(ctx, colour)
+            ctx.set_fill_rule(cairo.FILL_RULE_WINDING)
+        else:
+            _kind, x, y, w, h, r, colour = sh
+            rrect(ctx, x, y, w, h, r)
+            fill(ctx, colour)
+    ctx.restore()
+
+
+def num(v):
+    return ("%.2f" % v).rstrip("0").rstrip(".")
+
+
+def svg_path(sh):
+    if sh[0] == "ring":
+        _kind, cx, cy, R, t, _colour = sh
+        d = ""
+        for rad in (R, R - t):
+            d += "M%s %sa%s %s 0 1 0 %s 0a%s %s 0 1 0 %s 0Z" % (
+                num(cx - rad), num(cy), num(rad), num(rad), num(2 * rad),
+                num(rad), num(rad), num(-2 * rad))
+        return d
+    _kind, x, y, w, h, (tl, tr, br, bl), _colour = sh
+
+    def corner(rad, px, py):
+        return "A%s %s 0 0 1 %s %s" % (num(rad), num(rad), num(px), num(py)) if rad else ""
+
+    return ("M%s %sH%s" % (num(x + tl), num(y), num(x + w - tr)) + corner(tr, x + w, y + tr)
+            + "V%s" % num(y + h - br) + corner(br, x + w - br, y + h)
+            + "H%s" % num(x + bl) + corner(bl, x, y + h - bl)
+            + "V%s" % num(y + tl) + corner(tl, x + tl, y) + "Z")
+
+
+def write_svg(name, shapes, pivot, angle):
+    lines = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">'
+             % (S, S, S, S),
+             '  <rect width="%d" height="%d" rx="%s" fill="%s"/>' % (S, S, num(22 * U), BG)]
+    turn = ' transform="rotate(%s %s %s)"' % (num(angle), num(pivot[0]), num(pivot[1])) if angle else ""
+    lines.append("  <g%s>" % turn)
+    for sh in shapes:
+        rule = ' fill-rule="evenodd"' if sh[0] == "ring" else ""
+        lines.append('    <path fill="%s"%s d="%s"/>' % (sh[-1], rule, svg_path(sh)))
+    lines += ["  </g>", "</svg>", ""]
+    path = os.path.join(OUT, name + ".svg")
+    with open(path, "w") as f:
+        f.write("\n".join(lines))
+    return path
+
+
 FINAL = [
     ("A-key", key, "Key",
      "Keeps the owner's keys. The bit is the Engen mark; three teeth, three plugins."),
@@ -378,6 +514,40 @@ def sheet(items):
     return out
 
 
+def revisions_sheet(items, out_name):
+    """Each key at 256, 64 and 32 px: a dark listing band, then a light one."""
+    col, pad, head, band = 356, 44, 76, 304
+    W = pad * 2 + col * (len(items) - 1) + 332
+    H = head + 2 * band + 150
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
+    ctx = cairo.Context(surface)
+    ctx.set_source_rgb(*rgb(LISTING_DARK))
+    ctx.paint()
+    ctx.rectangle(0, head + band, W, band)
+    fill(ctx, LISTING_LIGHT)
+    text(ctx, pad, 46, "steward icon A, key proportions", 20, "#E8E6E3", bold=True)
+    text(ctx, pad + 372, 46, "256 px, then 64 and 32 px downscaled from each 1024 px file; "
+         "dark listing above, light listing below", 14, "#9A9A9E")
+    for i, (name, title, note) in enumerate(items):
+        x = pad + i * col
+        p = os.path.join(OUT, name + ".png")
+        for y in (head + 24, head + band + 24):
+            paint(ctx, small(p, 256), x, y)
+            paint(ctx, small(p, 64), x + 268, y)
+            paint(ctx, small(p, 32), x + 268, y + 64 + 20)
+        y = head + 2 * band + 38
+        label = name.split("-")[0]
+        text(ctx, x, y, label, 20, ROSE, bold=True)
+        text(ctx, x + 14 * len(label) + 12, y, title, 20, "#E8E6E3", bold=True)
+        files = name + ".png" if name == "A-key" else name + ".png, " + name + ".svg"
+        text(ctx, x, y + 22, files, 12, "#77777B")
+        for k, line in enumerate(wrap(ctx, note, 13.5, 310)):
+            text(ctx, x, y + 46 + k * 19, line, 13.5, "#B9B7B4")
+    out = os.path.join(OUT, out_name)
+    surface.write_to_png(out)
+    return out
+
+
 if __name__ == "__main__":
     os.makedirs(WORK, exist_ok=True)
     for name, draw, _title, _idea in FINAL:
@@ -392,3 +562,13 @@ if __name__ == "__main__":
             small(p, 256)
             print(p)
     print(sheet(FINAL))
+    for name, params, _title, _note in KEY_REVISIONS:
+        placed = key_shapes(params)
+        p = render(name, lambda ctx, placed=placed: draw_shapes(ctx, *placed), OUT)
+        zoom(small(p, 32), LISTING_DARK)
+        zoom(small(p, 32), LISTING_LIGHT)
+        print(p)
+        print(write_svg(name, *placed))
+    print(revisions_sheet([("A-key", "current", KEY_CURRENT_NOTE)]
+                          + [(n, t, note) for n, _p, t, note in KEY_REVISIONS],
+                          "A-revisions.png"))

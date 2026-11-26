@@ -57,9 +57,9 @@ class ManifestTests(unittest.TestCase):
         self.assertFalse((PLUGIN_ROOT / ".codex-plugin").exists())
         self.assertFalse((PLUGIN_ROOT / ".github").exists())
 
-    def test_claude_icon_is_the_key_master(self):
+    def test_claude_icon_is_the_a3_key_master(self):
         icon = PLUGIN_ROOT / ".claude-plugin" / "icon.png"
-        master = PLUGIN_ROOT.parent.parent / "docs" / "design" / "icons" / "A-key.png"
+        master = PLUGIN_ROOT.parent.parent / "docs" / "design" / "icons" / "A3.png"
         self.assertEqual(png_size(icon), (1024, 1024))
         self.assertLess(icon.stat().st_size, 2 * 1024 * 1024)
         self.assertEqual(icon.read_bytes(), master.read_bytes())
