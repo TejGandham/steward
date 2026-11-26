@@ -19,6 +19,13 @@ OLD_NAMESPACE = re.compile("steward" + r":[a-z]")
 EM_RULE = "em" + ".?" + "dash|" + "u20" + "14|" + chr(0x2014)
 
 
+def png_size(path):
+    with open(path, "rb") as f:
+        head = f.read(24)
+    assert head[:8] == b"\x89PNG\r\n\x1a\n", path
+    return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+
+
 def frontmatter(path):
     text = path.read_text(encoding="utf-8")
     block = text.split("---", 2)[1]
@@ -36,7 +43,7 @@ class ManifestTests(unittest.TestCase):
 
     def test_name_and_version(self):
         self.assertEqual(self.manifest["name"], "steward-orchestration")
-        self.assertEqual(self.manifest["version"], "1.0.1")
+        self.assertEqual(self.manifest["version"], "1.0.2")
 
     def test_branding(self):
         self.assertEqual(self.manifest["displayName"], "Steward Orchestration")
@@ -50,6 +57,15 @@ class ManifestTests(unittest.TestCase):
         self.assertFalse((PLUGIN_ROOT / ".codex-plugin").exists())
         self.assertFalse((PLUGIN_ROOT / ".github").exists())
 
+    def test_claude_icon_is_the_key_master(self):
+        icon = PLUGIN_ROOT / ".claude-plugin" / "icon.png"
+        master = PLUGIN_ROOT.parent.parent / "docs" / "design" / "icons" / "A-key.png"
+        self.assertEqual(png_size(icon), (1024, 1024))
+        self.assertLess(icon.stat().st_size, 2 * 1024 * 1024)
+        self.assertEqual(icon.read_bytes(), master.read_bytes())
+
+    def test_assets_icon_is_128(self):
+        self.assertEqual(png_size(PLUGIN_ROOT / "assets" / "icon.png"), (128, 128))
 
 class SkillContentTests(unittest.TestCase):
     def test_skill_frontmatter_name(self):
