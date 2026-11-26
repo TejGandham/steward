@@ -8,7 +8,7 @@ import unittest
 from helpers import PLUGIN_ROOT
 
 NAME = "steward-prose-gate"
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 DISPLAY_NAME = "Steward Prose Gate"
 MANIFESTS = (
     ".claude-plugin/plugin.json",
@@ -80,6 +80,12 @@ class BrandingTests(unittest.TestCase):
         self.assertEqual(png_size(PLUGIN_ROOT / interface["logo"]), (512, 512))
         self.assertEqual(png_size(PLUGIN_ROOT / interface["composerIcon"]), (128, 128))
 
+    def test_claude_icon_is_the_a3_key_master(self):
+        icon = PLUGIN_ROOT / ".claude-plugin" / "icon.png"
+        master = PLUGIN_ROOT.parent.parent / "docs" / "design" / "icons" / "A3.png"
+        self.assertEqual(png_size(icon), (1024, 1024))
+        self.assertLess(icon.stat().st_size, 2 * 1024 * 1024)
+        self.assertEqual(icon.read_bytes(), master.read_bytes())
 
 class HooksJsonTests(unittest.TestCase):
     def _load(self):
