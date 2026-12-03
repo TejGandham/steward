@@ -417,8 +417,9 @@ class BashClassificationTests(unittest.TestCase):
     def test_git_commit_positive(self):
         self.assertWrite("git commit -m 'msg'")
 
-    def test_git_push_positive(self):
-        self.assertWrite("git push origin main")
+    def test_git_push_of_existing_commits_negative(self):
+        # Publishing built work is gated by the operator's word, not here.
+        self.assertRead("git push origin main")
 
     def test_git_status_negative(self):
         self.assertRead("git status")
@@ -430,8 +431,9 @@ class BashClassificationTests(unittest.TestCase):
         self.assertRead("git log")
 
     # gh pr mutating commands
-    def test_gh_pr_create_positive(self):
-        self.assertWrite("gh pr create --title x --body y")
+    def test_gh_pr_create_negative(self):
+        # The PR gate in steward-prose-gate still checks its text.
+        self.assertRead("gh pr create --title x --body y")
 
     def test_gh_pr_list_negative(self):
         self.assertRead("gh pr list")
@@ -703,27 +705,92 @@ class CounterAtomicityTests(StewardTestCase):
 # ---------------------------------------------------------------------------
 
 class PrBodyIsNotThisPluginsJobTests(StewardTestCase):
-    """The PR gate lives in steward-prose-gate. Here a `gh pr create` is only
-    a direct edit, whatever its body says."""
+    """The PR gate lives in steward-prose-gate. Here a `gh pr create` is
+    publishing, not a direct edit, whatever its body says."""
 
-    def test_pr_body_with_two_markers_counts_only_as_a_direct_edit(self):
+    def test_pr_commands_never_count_whatever_the_body(self):
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
         body = "This is crucial and we leverage the tapestry of ideas"
-        payload = {
-            "session_id": "p3", "tool_name": "Bash",
-            "tool_input": {"command": "gh pr create --title x --body '%s'" % body},
-        }
-        first = run_hook("claude", "gate", payload, env)
-        self.assertEqual(first.returncode, 0)
-        self.assertEqual(first.stdout, "")
-        # it counted as a direct edit: a second one is denied by the
-        # delegation gate, not by a PR-body check
-        second = run_hook("claude", "gate", payload, env)
-        out = json.loads(second.stdout)
-        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
-        reason = out["hookSpecificOutput"]["permissionDecisionReason"]
-        self.assertTrue(reason.startswith("steward delegation gate"))
-        self.assertIn("#2", reason)
+        for command in ("gh pr create --title x --body '%s'" % body,
+                        "gh pr edit 1 --body '%s'" % body,
+                        "gh pr merge 1 --squash"):
+            payload = {"session_id": "p3", "tool_name": "Bash",
+                       "tool_input": {"command": command}}
+            for _ in range(3):
+                result = run_hook("claude", "gate", payload, env)
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "", command)
+
+
+class TrivialReadsAndPublishingTests(StewardTestCase):
+    """Reading and publishing built work never count as a direct edit."""
+
+    def assertWrite(self, command):
+        self.assertTrue(hook.classify_bash_command(command), command)
+
+    def assertRead(self, command):
+        self.assertFalse(hook.classify_bash_command(command), command)
+
+    def assertCountsAtGate(self, command, counts, cwd="/srv/project"):
+        is_edit, allowlisted = hook.classify_tool_call(
+            "Bash", {"command": command}, self.env_dict(), cwd)
+        self.assertEqual(is_edit and not allowlisted, counts, command)
+
+    def test_git_merge_base_and_merge_tree_are_reads(self):
+        self.assertRead("git merge-base HEAD origin/main")
+        self.assertRead("git merge-tree --write-tree a b")
+
+    def test_history_changing_git_commands_still_count(self):
+        for command in ("git commit -m x", "git merge feature",
+                        "git merge-file a base b", "git rebase main",
+                        "git cherry-pick abc123", "git am < 0001.patch",
+                        "git apply fix.patch"):
+            self.assertWrite(command)
+
+    def test_git_global_options_do_not_hide_a_write(self):
+        for command in ("git -C /srv/repo commit -m x",
+                        "git -c user.name=x commit -m y",
+                        "git -C /srv/repo rebase main",
+                        "git --no-pager merge feature",
+                        "git -C /srv/repo push --force origin feat"):
+            self.assertWrite(command)
+
+    def test_git_push_plain_variants_are_read(self):
+        for command in ("git push", "git push -u origin feat",
+                        "git push origin HEAD:feat",
+                        "git -C /srv/repo push origin feat",
+                        "git push origin feat && gh pr view",
+                        "git push --force --dry-run", "git push -n -f"):
+            self.assertRead(command)
+
+    def test_git_push_forced_or_deleting_counts(self):
+        for command in ("git push --force", "git push -f origin feat",
+                        "git push --force-with-lease origin feat",
+                        "git push --force-with-lease=feat:abc origin feat",
+                        "git push --force-if-includes origin feat",
+                        "git push --delete origin feat", "git push -d origin feat",
+                        "git push --mirror", "git push --prune origin",
+                        "git push origin +feat", "git push origin +HEAD:feat",
+                        "git push -uf origin feat", "git push origin :feat"):
+            self.assertWrite(command)
+
+    def test_force_flag_in_a_later_command_does_not_taint_push(self):
+        self.assertRead("git push origin feat && ls -f")
+
+    def test_gh_pr_edit_and_merge_are_read(self):
+        self.assertRead("gh pr edit 12 --body 'x'")
+        self.assertRead("gh pr merge 12 --squash")
+
+    def test_devnull_redirects_do_not_count_at_gate(self):
+        for command in ("ls /srv >/dev/null", "ls /srv > /dev/null",
+                        "ls /srv 2>/dev/null", "ls /srv &>/dev/null",
+                        "rm -f /tmp/steward-x 2>/dev/null",
+                        "rm -f /tmp/steward-x > /dev/null 2>&1"):
+            self.assertCountsAtGate(command, False)
+
+    def test_devnull_does_not_hide_a_real_write(self):
+        self.assertCountsAtGate("rm -f /srv/project/a.py 2>/dev/null", True)
+        self.assertCountsAtGate("echo x > /srv/project/a.py 2>/dev/null", True)
 
 
 class GateMessageTests(StewardTestCase):

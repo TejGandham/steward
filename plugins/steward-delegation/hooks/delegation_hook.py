@@ -514,16 +514,47 @@ def _tee_rule(command):
     return _TEE_RE.search(command) is not None
 
 
+# "git", then any global options such as "-C <dir>" or "-c key=value",
+# so "git -C repo commit" reads the same as "git commit".
+_GIT_PREFIX = r"\bgit(?:\s+(?:-[Cc]\s+\S+|--[\w-]+(?:=\S+)?|-[a-zA-Z]+))*\s+"
+
 # git subcommands that mutate history or state, except the read-only or
-# abort/undo flags that just cancel an in-progress operation.
+# abort/undo flags that just cancel an in-progress operation. (?![\w-])
+# stops "merge" matching "merge-base" or "merge-tree", which only read.
+# A plain push is not here: see _git_push_rewrite_rule.
 _GIT_MUTATE_RE = re.compile(
-    r"\bgit\s+(commit|push|merge|rebase|cherry-pick|am|apply)\b"
+    _GIT_PREFIX
+    + r"(commit|merge|merge-file|rebase|cherry-pick|am|apply)(?![\w-])"
     r"(?!\s+--(abort|continue|quit|skip|check|dry-run)\b)"
 )
 
 
 def _git_mutate_rule(command):
     return _GIT_MUTATE_RE.search(command) is not None
+
+
+# A push of existing commits is publishing, which the operator's word
+# gates. A push that rewrites or deletes remote history still counts.
+_GIT_PUSH_RE = re.compile(_GIT_PREFIX + r"push(?![\w-])")
+_COMMAND_END_RE = re.compile(r"&&|\|\||[;|&\n]")
+_PUSH_REWRITE_TOKEN_RE = re.compile(
+    r"--force(?:-with-lease|-if-includes)?(?:=\S*)?$"
+    r"|--delete$|--mirror$|--prune$"
+    r"|-[a-zA-Z]*[fd][a-zA-Z]*$"
+    r"|[+:]\S+$"
+)
+
+
+def _git_push_rewrite_rule(command):
+    for m in _GIT_PUSH_RE.finditer(command):
+        rest = command[m.end():]
+        end = _COMMAND_END_RE.search(rest)
+        tokens = (rest[:end.start()] if end else rest).split()
+        if "--dry-run" in tokens or "-n" in tokens:
+            continue
+        if any(_PUSH_REWRITE_TOKEN_RE.match(t) for t in tokens):
+            return True
+    return False
 
 
 # Indicators that a "python3 - <<HEREDOC" body actually writes to disk.
@@ -596,7 +627,9 @@ BASH_WRITE_RULES = [
     ("perl-inplace", _regex_rule(r"\bperl\s+-[a-zA-Z]*i"), False),
     ("heredoc-redirect", _heredoc_redirect_rule, False),
     ("git-mutate", _git_mutate_rule, False),
-    ("gh-pr-mutate", _regex_rule(r"\bgh\s+pr\s+(create|edit|merge)\b"), False),
+    ("git-push-rewrite", _git_push_rewrite_rule, False),
+    # gh pr create, edit and merge are not here: they publish built work,
+    # which the operator's word gates. steward-prose-gate checks the text.
     ("fs-verbs", _regex_rule(
         r"(^|&&|;|\|)\s*(mv|cp|rm|mkdir|touch|ln|chmod|chown|install)\b"
         r"|\bxargs\s+rm\b",
@@ -708,11 +741,16 @@ _TOKEN_RE = re.compile(r"\S+")
 _BARE_FILENAME_RE = re.compile(r"^[\w.-]+\.[\w-]+$")
 
 
+# A redirect operator glued to its target, as in "2>/dev/null" or
+# ">>notes.md". It is cut off so only the path is checked.
+_GLUED_REDIRECT_RE = re.compile(r"^(?:\d*|&)>>?\|?")
+
+
 def _path_like_tokens(command):
     tokens = []
     for raw in _TOKEN_RE.findall(command):
-        token = raw.strip("'\"")
-        if not token:
+        token = _GLUED_REDIRECT_RE.sub("", raw).strip("'\"")
+        if not token or token == "/dev/null":
             continue
         if ("/" in token or token.startswith("~") or token.startswith(".")
                 or _BARE_FILENAME_RE.match(token)):
