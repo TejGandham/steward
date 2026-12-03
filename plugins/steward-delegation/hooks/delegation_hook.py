@@ -536,8 +536,8 @@ def _git_mutate_rule(command):
 
 # A push of existing commits is publishing, which the operator's word
 # gates. A push that rewrites or deletes remote history still counts.
-_GIT_PUSH_RE = re.compile(_GIT_PREFIX + r"push(?![\w-])")
-_COMMAND_END_RE = re.compile(r"&&|\|\||[;|&\n]")
+# The rule reads shell words with quotes removed, so "+feat" and ':feat'
+# are judged like +feat and :feat.
 _PUSH_REWRITE_TOKEN_RE = re.compile(
     r"--force(?:-with-lease|-if-includes)?(?:=\S*)?$"
     r"|--delete$|--mirror$|--prune$"
@@ -545,15 +545,40 @@ _PUSH_REWRITE_TOKEN_RE = re.compile(
     r"|[+:]\S+$"
 )
 
+# git global options that take the next word as their value.
+_GIT_VALUE_OPTIONS = frozenset((
+    "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env",
+))
+
+
+def _git_push_args(tokens, start):
+    """The words of a "git ... push ..." command whose "git" is at
+    tokens[start], or None if it is not a push."""
+    i = start + 1
+    while i < len(tokens) and tokens[i].startswith("-"):
+        i += 2 if tokens[i] in _GIT_VALUE_OPTIONS else 1
+    if i >= len(tokens) or tokens[i] != "push":
+        return None
+    args = []
+    for tok in tokens[i + 1:]:
+        if tok in _SHELL_OPERATORS:
+            break
+        args.append(tok)
+    return args
+
 
 def _git_push_rewrite_rule(command):
-    for m in _GIT_PUSH_RE.finditer(command):
-        rest = command[m.end():]
-        end = _COMMAND_END_RE.search(rest)
-        tokens = (rest[:end.start()] if end else rest).split()
-        if "--dry-run" in tokens or "-n" in tokens:
+    tokens = _shell_tokens(command)
+    if tokens is None:
+        # Cannot split it: count it if it might be a push at all.
+        return re.search(_GIT_PREFIX + r"push(?![\w-])", command) is not None
+    for start, tok in enumerate(tokens):
+        if tok != "git" and not tok.endswith("/git"):
             continue
-        if any(_PUSH_REWRITE_TOKEN_RE.match(t) for t in tokens):
+        args = _git_push_args(tokens, start)
+        if args is None or "--dry-run" in args or "-n" in args:
+            continue
+        if any(_PUSH_REWRITE_TOKEN_RE.match(t) for t in args):
             return True
     return False
 
@@ -617,10 +642,11 @@ def _heredoc_redirect_rule(command):
     return _write_redirect_rule(command)
 
 
-# Each entry is (name, rule, uses_raw_text). Every rule except the
-# python-heredoc one runs against the quote-masked, heredoc-stripped
-# text; the python-heredoc rule needs the raw command so it can read the
-# real heredoc body. Add a new family by adding one more tuple here.
+# Each entry is (name, rule, uses_raw_text). Most rules run against the
+# quote-masked, heredoc-stripped text. The python-heredoc rule needs the
+# raw command to read the real heredoc body, and the push rule splits the
+# raw command into shell words itself. Add a new family by adding one
+# more tuple here.
 BASH_WRITE_RULES = [
     ("redirect", _write_redirect_rule, False),
     ("tee", _tee_rule, False),
@@ -628,7 +654,7 @@ BASH_WRITE_RULES = [
     ("perl-inplace", _regex_rule(r"\bperl\s+-[a-zA-Z]*i"), False),
     ("heredoc-redirect", _heredoc_redirect_rule, False),
     ("git-mutate", _git_mutate_rule, False),
-    ("git-push-rewrite", _git_push_rewrite_rule, False),
+    ("git-push-rewrite", _git_push_rewrite_rule, True),
     # gh pr create, edit and merge are not here: they publish built work,
     # which the operator's word gates. steward-prose-gate checks the text.
     ("fs-verbs", _regex_rule(
@@ -684,24 +710,56 @@ def _shell_tokens(command):
     # hide a later write. Keep every word.
     lexer.commenters = ""
     try:
-        return list(lexer)
+        raw_tokens = list(lexer)
     except ValueError:
         return None
+    tokens = []
+    for tok in raw_tokens:
+        tokens.extend(_split_operators(tok) if _is_operator(tok) else [tok])
+    return tokens
+
+
+# shlex joins a run of operator characters into one word, such as ");"
+# or "&&(". Split it back into these, longest first.
+_KNOWN_OPERATORS = ("&>>", "<<<", "&&", "||", ";;", "|&", "&>", ">>", ">|",
+                    ">&", "<<", "<>", "<", ">", ";", "|", "&", "(", ")")
+
+
+def _split_operators(text):
+    parts = []
+    while text:
+        op = next((o for o in _KNOWN_OPERATORS if text.startswith(o)), text[0])
+        parts.append(op)
+        text = text[len(op):]
+    return parts
+
+
+# Separators after which the shell's directory is no longer known once a
+# cd has run: the next command may run whether or not the cd worked, or
+# in another process.
+_UNTRUSTING_SEPARATORS = frozenset((";", ";;", "||", "&", ")"))
+
+# A cd is trusted only as a fresh top-level command after one of these.
+_TRUSTED_CD_PREV = (None, "&&", ";", "&")
+
+_DIRECTORY_CHANGERS = frozenset(("cd", "pushd", "popd"))
 
 
 def bash_write_targets(command, env, cwd=None):
     """The files this command writes through a redirect or tee, as
-    (raw, resolved) pairs. A relative target resolves against the last
-    cd before it (a relative cd against cwd), or stays relative when
-    there was no cd. None if any target cannot be read for certain: a
-    variable, a command substitution, or a path after a cd we cannot
-    follow."""
+    (raw, resolved) pairs. A relative target resolves against cwd, or
+    against the last cd when that cd is a top-level command joined to the
+    write by &&. After any other cd (in a subshell or group, joined by ;
+    or ||, pushd, ...) a relative target cannot be placed. None if any
+    target cannot be read for certain: a variable, a command
+    substitution, or a relative path after a cd we cannot trust."""
     tokens = _shell_tokens(command)
     if tokens is None:
         return None
     targets = []
-    base = ""  # "" means no cd yet; None means a cd we cannot follow
+    base = ""  # "" means no cd yet; None means a cd we cannot trust
     start = cwd or ""
+    depth = 0
     prev = None
     in_tee = False
     i = 0
@@ -712,6 +770,12 @@ def bash_write_targets(command, env, cwd=None):
         raw = None
         if _is_operator(tok):
             in_tee = False if tok in _SHELL_OPERATORS else in_tee
+            if tok == "(":
+                depth += 1
+            elif tok == ")":
+                depth = max(depth - 1, 0)
+            if tok in _UNTRUSTING_SEPARATORS and base != "":
+                base = None
             if tok in _OUTPUT_REDIRECTS:
                 if nxt is None or _is_operator(nxt):
                     return None
@@ -723,9 +787,15 @@ def bash_write_targets(command, env, cwd=None):
                 i += 1
             elif tok in _INPUT_REDIRECTS:
                 i += 1
-        elif at_command_start and tok == "cd":
-            if nxt is not None and not _is_operator(nxt):
+        elif tok in _DIRECTORY_CHANGERS:
+            has_arg = nxt is not None and not _is_operator(nxt)
+            after = tokens[i + 2] if has_arg and i + 2 < len(tokens) else None
+            if (tok == "cd" and has_arg and after == "&&" and depth == 0
+                    and prev in _TRUSTED_CD_PREV):
                 base = _cd_base(start if base == "" else base, nxt, env)
+            else:
+                base = None
+            if has_arg:
                 i += 1
         elif at_command_start and tok == "tee":
             in_tee = True
@@ -810,16 +880,25 @@ def default_allowlist_globs(env, harness="claude"):
 
 
 def _tmpdir_globs(env):
-    """The session's temp dir, when TMPDIR is set, absolute and not "/".
-    On macOS it often sits under /var/folders, outside /tmp."""
-    value = (env.get("TMPDIR") or "").rstrip("/")
-    if not value or not os.path.isabs(value):
+    """The session's temp dir, when TMPDIR is set. On macOS it often sits
+    under /var/folders, outside /tmp. It is used only if, with ".." and
+    symlinks resolved, it is absolute and at least two levels deep, so
+    "/srv/.." or "/tmp/.." widens nothing."""
+    value = env.get("TMPDIR") or ""
+    if not os.path.isabs(value):
         return []
-    globs = [os.path.join(value, "**")]
     real = os.path.realpath(value)
-    if real != value:
-        globs.append(os.path.join(real, "**"))
-    return globs
+    if _depth(real) < 2:
+        return []
+    roots = [real]
+    named = os.path.normpath(value)
+    if named != real and _depth(named) >= 2:
+        roots.append(named)
+    return [os.path.join(root, "**") for root in roots]
+
+
+def _depth(path):
+    return len([p for p in path.split("/") if p])
 
 
 def extra_allowlist_globs(config_dir):
@@ -841,8 +920,9 @@ def is_allowlisted(path, env, cwd=None, harness="claude"):
     globs = default_allowlist_globs(env, harness) + extra_allowlist_globs(config_dir)
     candidate = _expand_user(path, env)
     if not os.path.isabs(candidate):
-        base = cwd or os.getcwd()
-        candidate = os.path.abspath(os.path.join(base, candidate))
+        candidate = os.path.join(cwd or os.getcwd(), candidate)
+    # Resolve ".." first, so "/tmp/../srv/x" is not matched as under /tmp.
+    candidate = os.path.normpath(candidate)
     for pattern in globs:
         expanded_pattern = _expand_user(pattern, env)
         if fnmatch.fnmatch(candidate, expanded_pattern):

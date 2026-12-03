@@ -774,6 +774,16 @@ class TrivialReadsAndPublishingTests(StewardTestCase):
                         "git push -uf origin feat", "git push origin :feat"):
             self.assertWrite(command)
 
+    def test_quoted_refspec_push_still_counts(self):
+        for command in ("git push origin '+feat'", 'git push origin "+feat:feat"',
+                        'git push origin ":feat"', "git push origin ':feat'",
+                        "git push origin '--force'",
+                        "git --git-dir /srv/r/.git push -f origin feat"):
+            self.assertWrite(command)
+        for command in ("git push origin feat:feat", "git push origin 'feat:feat'",
+                        "echo 'git push -f'", 'git push origin feat && echo "-f"'):
+            self.assertRead(command)
+
     def test_force_flag_in_a_later_command_does_not_taint_push(self):
         self.assertRead("git push origin feat && ls -f")
 
@@ -903,6 +913,84 @@ class WriteTargetAllowlistTests(StewardTestCase):
     def test_write_into_tmpdir_does_not_count(self):
         self.assertFalse(self.counts("echo x > /var/folders/zz/abc/T/out.txt",
                                      TMPDIR="/var/folders/zz/abc/T"))
+
+
+class UntrustedCdTests(StewardTestCase):
+    """A cd moves later relative write targets only when it sits at the top
+    level and is joined to the write by &&. Any other cd leaves the shell's
+    directory unknown, so a later relative target counts."""
+
+    def counts(self, command, cwd="/srv/project"):
+        is_edit, allowlisted = hook.classify_tool_call(
+            "Bash", {"command": command}, self.env_dict(), cwd)
+        return is_edit and not allowlisted
+
+    def test_cd_in_a_subshell_or_group_does_not_move_targets(self):
+        self.assertTrue(self.counts("(cd /tmp/x && true); echo x > a.py"))
+        self.assertTrue(self.counts("{ cd /srv/repo; }; echo x > a.py",
+                                    cwd="/tmp/steward-session"))
+        self.assertTrue(self.counts("(cd /tmp/x && echo x > a.txt)"))
+
+    def test_cd_joined_by_anything_but_and_does_not_move_targets(self):
+        self.assertTrue(self.counts("cd /tmp/nope; echo x > a.py"))
+        self.assertTrue(self.counts("cd /tmp/x || true && echo x > a.txt"))
+        self.assertTrue(self.counts("cd /tmp/x | echo x > a.txt"))
+        self.assertTrue(self.counts("cd /tmp/x && true; echo x > a.txt"))
+        self.assertTrue(self.counts("cd /srv/repo; echo x > notes.txt",
+                                    cwd="/tmp/steward-session"))
+
+    def test_other_directory_changes_do_not_move_targets(self):
+        self.assertTrue(self.counts("pushd /srv/repo; echo x > a.py",
+                                    cwd="/tmp/steward-session"))
+        self.assertTrue(self.counts("builtin cd /srv/repo && echo x > a.py",
+                                    cwd="/tmp/steward-session"))
+
+    def test_cd_and_write_in_one_and_chain_stays_free(self):
+        self.assertFalse(self.counts("cd /tmp/x && echo x > a.txt"))
+        self.assertFalse(self.counts("cd /tmp/x && cat a | tee b.txt"))
+        self.assertFalse(self.counts("echo hi; cd /tmp/x && echo x > a.txt"))
+
+    def test_absolute_target_after_untrusted_cd_is_judged_as_written(self):
+        self.assertFalse(self.counts("(cd /srv && ls); echo x >> /tmp/steward.log"))
+        self.assertTrue(self.counts("cd /tmp/x; echo x > /srv/project/a.py"))
+
+
+class PathNormalisationTests(StewardTestCase):
+    """".." is resolved before a path is matched, in targets and in TMPDIR."""
+
+    def counts(self, command, cwd="/srv/project", **env_extra):
+        is_edit, allowlisted = hook.classify_tool_call(
+            "Bash", {"command": command}, self.env_dict(**env_extra), cwd)
+        return is_edit and not allowlisted
+
+    def test_dotdot_target_leaving_tmp_counts(self):
+        self.assertFalse(hook.is_allowlisted("/tmp/../srv/repo/x", self.env_dict()))
+        self.assertTrue(self.counts("echo x > /tmp/../srv/repo/x"))
+        self.assertTrue(self.counts("echo x | tee /tmp/a/../../srv/repo/x"))
+
+    def test_dotdot_target_leaving_config_dir_counts(self):
+        # Enough ".." to reach "/" wherever the temp config dir sits.
+        escaped = os.path.join(self.config, *([".."] * 30), "srv", "repo", "x")
+        self.assertFalse(hook.is_allowlisted(escaped, self.env_dict()))
+        self.assertTrue(self.counts("echo x > %s" % escaped))
+        is_edit, allowlisted = hook.classify_tool_call(
+            "Write", {"file_path": escaped, "content": "x"}, self.env_dict(), "/srv/project")
+        self.assertTrue(is_edit and not allowlisted)
+
+    def test_dotdot_target_staying_in_tmp_is_free(self):
+        self.assertFalse(self.counts("echo x > /tmp/a/../b.txt"))
+
+    def test_tmpdir_resolving_to_root_or_one_component_is_ignored(self):
+        for value in ("/srv/..", "/tmp/..", "/tmp/../", "/srv/../..", "/srv", "//"):
+            env = self.env_dict(TMPDIR=value)
+            for path in ("/srv/project/a.py", "/private/etc/x", "/usr/x", "/srv/x"):
+                self.assertFalse(hook.is_allowlisted(path, env), (value, path))
+        self.assertTrue(self.counts("echo x > /srv/project/a.py", TMPDIR="/srv/.."))
+
+    def test_tmpdir_with_dotdot_inside_a_real_dir_still_works(self):
+        env = self.env_dict(TMPDIR="/var/folders/zz/abc/T/sub/..")
+        self.assertTrue(hook.is_allowlisted("/var/folders/zz/abc/T/x.txt", env))
+        self.assertFalse(hook.is_allowlisted("/var/folders/zz/other/x.txt", env))
 
 
 class SmallProseEditTests(StewardTestCase):
