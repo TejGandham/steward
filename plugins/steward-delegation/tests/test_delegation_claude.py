@@ -793,6 +793,118 @@ class TrivialReadsAndPublishingTests(StewardTestCase):
         self.assertCountsAtGate("echo x > /srv/project/a.py 2>/dev/null", True)
 
 
+class WriteTargetAllowlistTests(StewardTestCase):
+    """For redirect, tee and heredoc writes, only the write targets decide
+    the exemption, not every path-looking word in the command."""
+
+    # A real command the gate counted on 2026-12-03, only because of the
+    # cd target.
+    REGRESSION = (
+        "cd /Users/tej/src/oa-onboarding-tracker && printf '%s\\n' "
+        "\"- 2026-12-03 09:33 EST x. TEJ TYPED \\\"gpg unlocked for tracker\\\" "
+        "(after \\\"gpg: signing failed: No pinentry\\\"). Signed G (key "
+        "9181945BD65DA1CA, read outside the sandbox; inside it the keyring is "
+        "hidden and shows E). Local only: nothing fetched, pulled or pushed.\" "
+        ">> scs-in-axo071-decisions.md && tail -c 200 scs-in-axo071-decisions.md"
+    )
+
+    def counts(self, command, cwd="/srv/project", **env_extra):
+        is_edit, allowlisted = hook.classify_tool_call(
+            "Bash", {"command": command}, self.env_dict(**env_extra), cwd)
+        return is_edit and not allowlisted
+
+    def test_regression_append_to_decisions_file_does_not_count(self):
+        env = self.make_env(STEWARD_DELEGATION_GATE="hard")
+        payload = {"session_id": "wt1", "tool_name": "Bash",
+                   "tool_input": {"command": self.REGRESSION},
+                   "cwd": "/Users/tej/src/AXO071"}
+        for _ in range(3):
+            self.assertEqual(run_hook("claude", "gate", payload, env).stdout, "")
+
+    def test_append_ignores_cd_target_slug_and_url(self):
+        command = ("cd /srv/repo && echo axomic/AXO071 "
+                   "https://github.com/axomic/AXO071/pull/1 >> /srv/repo/memory/board.md")
+        self.assertFalse(self.counts(command))
+
+    def test_several_appends_to_allowlisted_files(self):
+        command = "printf a >> /tmp/steward-a.md && printf b >> board-decisions.md"
+        self.assertFalse(self.counts(command))
+
+    def test_quoted_allowlisted_target(self):
+        self.assertFalse(self.counts('echo x >> "/tmp/my notes.md"'))
+
+    def test_tee_reads_repo_file_writes_tmp(self):
+        self.assertFalse(self.counts("cat /srv/project/src/a.py | tee -a /tmp/steward-log"))
+
+    def test_heredoc_into_claude_md(self):
+        self.assertFalse(self.counts("cd /srv/repo && cat <<EOF > CLAUDE.md\nsee src/a.py\nEOF"))
+
+    def test_relative_target_resolves_against_cd(self):
+        # The session cwd is allowlisted, the cd target is not.
+        self.assertTrue(self.counts("cd /srv/repo && echo x > notes.txt",
+                                    cwd="/tmp/steward-session"))
+        self.assertFalse(self.counts("cd /tmp/steward-x && echo x > notes.txt"))
+
+    def test_relative_cd_resolves_against_cwd(self):
+        self.assertFalse(self.counts("cd ../tracker && echo x >> board-decisions.md"))
+        # The session cwd is allowlisted; the relative cd leaves it.
+        self.assertTrue(self.counts("cd ../../srv/repo && echo x >> notes.txt",
+                                    cwd="/tmp/steward-session"))
+
+    def test_redirect_into_repo_file_counts(self):
+        self.assertTrue(self.counts("echo x > /srv/project/src/a.py"))
+        self.assertTrue(self.counts("echo x >> src/a.py"))
+
+    def test_one_bad_target_counts(self):
+        self.assertTrue(self.counts("echo x | tee /tmp/steward-a /srv/project/b"))
+        self.assertTrue(self.counts("echo a >> /tmp/steward-a && echo b > /srv/project/b"))
+
+    def test_unreadable_target_counts(self):
+        self.assertTrue(self.counts('echo x > "$OUT"'))
+        self.assertTrue(self.counts("echo x > $(mktemp)"))
+        self.assertTrue(self.counts("cd $REPO && echo x > notes.txt", cwd="/tmp/steward-s"))
+        # A cd we cannot follow is not undone by a later relative cd.
+        self.assertTrue(self.counts("cd $REPO && cd sub && echo x > notes.txt",
+                                    cwd="/tmp/steward-s"))
+
+    def test_hash_does_not_hide_a_later_write(self):
+        self.assertTrue(self.counts(
+            "echo a >> /tmp/steward-x.md # note\necho b > /srv/project/src/a.py"))
+        self.assertTrue(self.counts(
+            "echo a >> /tmp/steward-x.md && echo see http://h/p#frag "
+            "&& echo b > /srv/project/src/a.py"))
+
+    def test_fs_verb_on_repo_path_still_counts(self):
+        self.assertTrue(self.counts("echo a >> /tmp/steward.log && rm /srv/project/a.py"))
+        self.assertTrue(self.counts("cp /srv/project/a.py /srv/project/b.py >> /tmp/steward.log"))
+        self.assertTrue(self.counts("mkdir /srv/project/new"))
+
+    def test_other_write_rule_still_counts(self):
+        self.assertTrue(self.counts("echo a >> /tmp/steward.log && sed -i s/a/b/ /srv/project/a.py"))
+        self.assertTrue(self.counts("echo a >> /tmp/steward.log && npm install left-pad"))
+
+    def test_commit_after_allowlisted_append_counts(self):
+        self.assertTrue(self.counts("echo a >> board-decisions.md && git commit -m x"))
+        self.assertTrue(self.counts("echo a >> /tmp/steward.log; git -C /srv/repo commit -m x"))
+
+    def test_forced_push_after_allowlisted_append_counts(self):
+        self.assertTrue(self.counts("echo a >> /tmp/steward.log && git push --force"))
+
+    def test_devnull_and_tmpdir_in_default_allowlist(self):
+        env = self.env_dict(TMPDIR="/var/folders/zz/abc/T/")
+        self.assertTrue(hook.is_allowlisted("/dev/null", env))
+        self.assertTrue(hook.is_allowlisted("/var/folders/zz/abc/T/x/y.txt", env))
+        self.assertFalse(hook.is_allowlisted("/var/folders/zz/abc/T/x/y.txt", self.env_dict()))
+        # A root or relative TMPDIR must never allowlist everything.
+        for value in ("/", "relative/tmp"):
+            self.assertFalse(hook.is_allowlisted("/srv/project/a.py",
+                                                 self.env_dict(TMPDIR=value)))
+
+    def test_write_into_tmpdir_does_not_count(self):
+        self.assertFalse(self.counts("echo x > /var/folders/zz/abc/T/out.txt",
+                                     TMPDIR="/var/folders/zz/abc/T"))
+
+
 class GateMessageTests(StewardTestCase):
     def test_message_names_new_profiles_path_and_env(self):
         msg = hook.gate_message(2, self.config)

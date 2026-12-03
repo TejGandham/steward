@@ -35,6 +35,7 @@ import fnmatch
 import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 import time
@@ -646,16 +647,118 @@ BASH_WRITE_RULES = [
 ]
 
 
+def matched_write_rules(command):
+    """Names of every rule above that this Bash command matches."""
+    if not command:
+        return []
+    cleaned = _clean_for_classification(command)
+    return [name for name, rule, uses_raw in BASH_WRITE_RULES
+            if rule(command if uses_raw else cleaned)]
+
+
 def classify_bash_command(command):
     """True if this Bash command is a direct write, by the rules above."""
-    if not command:
-        return False
-    cleaned = _clean_for_classification(command)
-    for _name, rule, uses_raw in BASH_WRITE_RULES:
-        target = command if uses_raw else cleaned
-        if rule(target):
-            return True
-    return False
+    return bool(matched_write_rules(command))
+
+
+# Rules whose only effect is writing the files named as redirect or tee
+# targets. A command matching only these is judged by its targets.
+_TARGET_ONLY_RULES = frozenset(("redirect", "tee", "heredoc-redirect"))
+
+_SHELL_OPERATORS = frozenset(("&&", "||", ";", "|", "&", "|&", "(", ")", ";;"))
+_OUTPUT_REDIRECTS = frozenset((">", ">>", "&>", "&>>", ">|"))
+_INPUT_REDIRECTS = frozenset(("<", "<<", "<<-", "<<<", "<>"))
+
+
+def _is_operator(token):
+    return token != "" and all(c in "();<>|&" for c in token)
+
+
+def _shell_tokens(command):
+    """Shell words and operators, quote-aware, with heredoc bodies cut
+    out. None if the command cannot be split (unbalanced quotes)."""
+    text = _strip_heredoc_bodies(command).replace("\n", " ; ")
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    # shlex drops everything after a "#", even inside a URL, which could
+    # hide a later write. Keep every word.
+    lexer.commenters = ""
+    try:
+        return list(lexer)
+    except ValueError:
+        return None
+
+
+def bash_write_targets(command, env, cwd=None):
+    """The files this command writes through a redirect or tee, as
+    (raw, resolved) pairs. A relative target resolves against the last
+    cd before it (a relative cd against cwd), or stays relative when
+    there was no cd. None if any target cannot be read for certain: a
+    variable, a command substitution, or a path after a cd we cannot
+    follow."""
+    tokens = _shell_tokens(command)
+    if tokens is None:
+        return None
+    targets = []
+    base = ""  # "" means no cd yet; None means a cd we cannot follow
+    start = cwd or ""
+    prev = None
+    in_tee = False
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        nxt = tokens[i + 1] if i + 1 < len(tokens) else None
+        at_command_start = prev is None or prev in _SHELL_OPERATORS
+        raw = None
+        if _is_operator(tok):
+            in_tee = False if tok in _SHELL_OPERATORS else in_tee
+            if tok in _OUTPUT_REDIRECTS:
+                if nxt is None or _is_operator(nxt):
+                    return None
+                raw = nxt
+                i += 1
+            elif tok == ">&":
+                if nxt is None or not (nxt.isdigit() or nxt == "-"):
+                    return None
+                i += 1
+            elif tok in _INPUT_REDIRECTS:
+                i += 1
+        elif at_command_start and tok == "cd":
+            if nxt is not None and not _is_operator(nxt):
+                base = _cd_base(start if base == "" else base, nxt, env)
+                i += 1
+        elif at_command_start and tok == "tee":
+            in_tee = True
+        elif in_tee and not tok.startswith("-"):
+            raw = tok
+        if raw is not None:
+            resolved = _resolve_target(base, raw, env)
+            if resolved is None:
+                return None
+            targets.append((raw, resolved))
+        prev = tokens[i]
+        i += 1
+    return targets
+
+
+def _cd_base(base, arg, env):
+    if "$" in arg or "`" in arg or arg == "-" or base is None:
+        return None
+    arg = _expand_user(arg, env)
+    if os.path.isabs(arg):
+        return arg
+    return os.path.normpath(os.path.join(base, arg)) if base else None
+
+
+def _resolve_target(base, raw, env):
+    if "$" in raw or "`" in raw:
+        return None
+    path = _expand_user(raw, env)
+    if os.path.isabs(path) or base == "":
+        return path
+    if base is None:
+        return None
+    return os.path.normpath(os.path.join(base, path))
 
 
 # ---------------------------------------------------------------------------
@@ -701,8 +804,22 @@ def default_allowlist_globs(env, harness="claude"):
         "**/*decisions*.md",
         "/tmp/**",
         "/private/tmp/**",
+        "/dev/null",
         "**/.claude/**",
-    ]
+    ] + _tmpdir_globs(env)
+
+
+def _tmpdir_globs(env):
+    """The session's temp dir, when TMPDIR is set, absolute and not "/".
+    On macOS it often sits under /var/folders, outside /tmp."""
+    value = (env.get("TMPDIR") or "").rstrip("/")
+    if not value or not os.path.isabs(value):
+        return []
+    globs = [os.path.join(value, "**")]
+    real = os.path.realpath(value)
+    if real != value:
+        globs.append(os.path.join(real, "**"))
+    return globs
 
 
 def extra_allowlist_globs(config_dir):
@@ -759,10 +876,25 @@ def _path_like_tokens(command):
 
 
 def bash_command_allowlisted(command, env, cwd=None, harness="claude"):
-    """A Bash command is exempt only if every path-looking token in it is
-    allowlisted, and there is at least one such token. A command that
-    touches one allowlisted path and one real path still counts."""
+    """Whether a write-shaped Bash command is exempt.
+
+    Every redirect or tee target must be allowlisted. If those are the
+    only writes, nothing else matters, so a cd target, a repo slug or a
+    URL in the same command does not block the exemption. If another
+    write rule also matched (rm, git commit, sed -i, ...), every other
+    path-looking word must be allowlisted too, and there must be at
+    least one, so a pathless "git commit" next to an append still counts."""
+    targets = bash_write_targets(command, env, cwd)
+    if targets is None:
+        return False
+    if not all(is_allowlisted(resolved, env, cwd, harness) for _raw, resolved in targets):
+        return False
+    if targets and set(matched_write_rules(command)) <= _TARGET_ONLY_RULES:
+        return True
     tokens = _path_like_tokens(command)
+    for raw, _resolved in targets:
+        if raw in tokens:
+            tokens.remove(raw)
     if not tokens:
         return False
     return all(is_allowlisted(t, env, cwd, harness) for t in tokens)
