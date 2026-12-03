@@ -148,7 +148,7 @@ Some edits are exempt, such as `CLAUDE.md`, `AGENTS.md`, memory folders, files n
 **/scratch/*.md
 ```
 
-A shell command is exempt only when every path it writes is on the list. For a redirect or `tee`, that means every target; a relative target is read against the last `cd`, and a target such as `$OUT` or `$(mktemp)` still counts. A command that also runs another write, such as `rm` or `git commit`, needs every path it names on the list.
+A shell command is exempt only when every path it writes is on the list. For a redirect or `tee`, that means every target; a relative target is read against the session's directory, or against a `cd` joined to the write by `&&` (after any other `cd` it counts), and a target such as `$OUT` or `$(mktemp)` still counts. A command that also runs another write, such as `rm` or `git commit`, needs every path it names on the list.
 
 ## Pi
 
