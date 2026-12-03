@@ -8,7 +8,7 @@ import unittest
 from helpers import PLUGIN_ROOT
 
 NAME = "steward-delegation"
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 DISPLAY_NAME = "Steward Delegation"
 MANIFESTS = (
     ".claude-plugin/plugin.json",
@@ -133,12 +133,22 @@ class HooksJsonTests(unittest.TestCase):
         self.assertEqual(len(pre), 2)
         self.assertEqual(pre[0]["matcher"], "^(Edit|Write|MultiEdit|NotebookEdit|Bash)$")
         self.assertEqual(pre[0]["hooks"], [self._hook("gate", 10)])
-        self.assertEqual(pre[1]["matcher"], "^(Task|Agent)$")
+        self.assertEqual(pre[1]["matcher"], "^(Task|Agent|SendMessage)$")
         self.assertEqual(pre[1]["hooks"], [self._hook("delegated", 10)])
         post = self._load()["PostToolUse"]
         self.assertEqual(len(post), 1)
-        self.assertEqual(post[0]["matcher"], "^(Task|Agent)$")
+        self.assertEqual(post[0]["matcher"], "^(Task|Agent|SendMessage)$")
         self.assertEqual(post[0]["hooks"], [self._hook("delegated", 10)])
+
+    def test_send_message_resets_like_agent(self):
+        # Resuming or briefing an agent or a peer session is delegation.
+        import re
+        for event in ("PreToolUse", "PostToolUse"):
+            resetters = [g["matcher"] for g in self._load()[event]
+                         if g["hooks"] == [self._hook("delegated", 10)]]
+            for tool in ("Task", "Agent", "SendMessage"):
+                self.assertTrue(any(re.search(m, tool) for m in resetters), (event, tool))
+            self.assertFalse(any(re.search(m, "SendMessageX") for m in resetters))
 
 
 if __name__ == "__main__":

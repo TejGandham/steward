@@ -199,7 +199,7 @@ class GateCounterTests(StewardTestCase):
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
         payload = {
             "session_id": "s-multi", "tool_name": "MultiEdit",
-            "tool_input": {"file_path": "/some/where/f.txt", "edits": [{"old_string": "a", "new_string": "b"}]},
+            "tool_input": {"file_path": "/some/where/f.py", "edits": [{"old_string": "a", "new_string": "b"}]},
         }
         run_hook("claude", "gate", payload, env)
         result = run_hook("claude", "gate", payload, env)
@@ -210,7 +210,7 @@ class GateCounterTests(StewardTestCase):
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
         payload = {
             "session_id": "s-multi2", "tool_name": "MultiEdit",
-            "tool_input": {"edits": [{"file_path": "/some/where/f.txt", "old_string": "a", "new_string": "b"}]},
+            "tool_input": {"edits": [{"file_path": "/some/where/f.py", "old_string": "a", "new_string": "b"}]},
         }
         run_hook("claude", "gate", payload, env)
         result = run_hook("claude", "gate", payload, env)
@@ -417,8 +417,9 @@ class BashClassificationTests(unittest.TestCase):
     def test_git_commit_positive(self):
         self.assertWrite("git commit -m 'msg'")
 
-    def test_git_push_positive(self):
-        self.assertWrite("git push origin main")
+    def test_git_push_of_existing_commits_negative(self):
+        # Publishing built work is gated by the operator's word, not here.
+        self.assertRead("git push origin main")
 
     def test_git_status_negative(self):
         self.assertRead("git status")
@@ -430,8 +431,9 @@ class BashClassificationTests(unittest.TestCase):
         self.assertRead("git log")
 
     # gh pr mutating commands
-    def test_gh_pr_create_positive(self):
-        self.assertWrite("gh pr create --title x --body y")
+    def test_gh_pr_create_negative(self):
+        # The PR gate in steward-prose-gate still checks its text.
+        self.assertRead("gh pr create --title x --body y")
 
     def test_gh_pr_list_negative(self):
         self.assertRead("gh pr list")
@@ -703,27 +705,377 @@ class CounterAtomicityTests(StewardTestCase):
 # ---------------------------------------------------------------------------
 
 class PrBodyIsNotThisPluginsJobTests(StewardTestCase):
-    """The PR gate lives in steward-prose-gate. Here a `gh pr create` is only
-    a direct edit, whatever its body says."""
+    """The PR gate lives in steward-prose-gate. Here a `gh pr create` is
+    publishing, not a direct edit, whatever its body says."""
 
-    def test_pr_body_with_two_markers_counts_only_as_a_direct_edit(self):
+    def test_pr_commands_never_count_whatever_the_body(self):
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
         body = "This is crucial and we leverage the tapestry of ideas"
-        payload = {
-            "session_id": "p3", "tool_name": "Bash",
-            "tool_input": {"command": "gh pr create --title x --body '%s'" % body},
-        }
-        first = run_hook("claude", "gate", payload, env)
-        self.assertEqual(first.returncode, 0)
-        self.assertEqual(first.stdout, "")
-        # it counted as a direct edit: a second one is denied by the
-        # delegation gate, not by a PR-body check
-        second = run_hook("claude", "gate", payload, env)
-        out = json.loads(second.stdout)
+        for command in ("gh pr create --title x --body '%s'" % body,
+                        "gh pr edit 1 --body '%s'" % body,
+                        "gh pr merge 1 --squash"):
+            payload = {"session_id": "p3", "tool_name": "Bash",
+                       "tool_input": {"command": command}}
+            for _ in range(3):
+                result = run_hook("claude", "gate", payload, env)
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "", command)
+
+
+class TrivialReadsAndPublishingTests(StewardTestCase):
+    """Reading and publishing built work never count as a direct edit."""
+
+    def assertWrite(self, command):
+        self.assertTrue(hook.classify_bash_command(command), command)
+
+    def assertRead(self, command):
+        self.assertFalse(hook.classify_bash_command(command), command)
+
+    def assertCountsAtGate(self, command, counts, cwd="/srv/project"):
+        is_edit, allowlisted = hook.classify_tool_call(
+            "Bash", {"command": command}, self.env_dict(), cwd)
+        self.assertEqual(is_edit and not allowlisted, counts, command)
+
+    def test_git_merge_base_and_merge_tree_are_reads(self):
+        self.assertRead("git merge-base HEAD origin/main")
+        self.assertRead("git merge-tree --write-tree a b")
+
+    def test_history_changing_git_commands_still_count(self):
+        for command in ("git commit -m x", "git merge feature",
+                        "git merge-file a base b", "git rebase main",
+                        "git cherry-pick abc123", "git am < 0001.patch",
+                        "git apply fix.patch"):
+            self.assertWrite(command)
+
+    def test_git_global_options_do_not_hide_a_write(self):
+        for command in ("git -C /srv/repo commit -m x",
+                        "git -c user.name=x commit -m y",
+                        "git -C /srv/repo rebase main",
+                        "git --no-pager merge feature",
+                        "git -C /srv/repo push --force origin feat"):
+            self.assertWrite(command)
+
+    def test_git_push_plain_variants_are_read(self):
+        for command in ("git push", "git push -u origin feat",
+                        "git push origin HEAD:feat",
+                        "git -C /srv/repo push origin feat",
+                        "git push origin feat && gh pr view",
+                        "git push --force --dry-run", "git push -n -f"):
+            self.assertRead(command)
+
+    def test_git_push_forced_or_deleting_counts(self):
+        for command in ("git push --force", "git push -f origin feat",
+                        "git push --force-with-lease origin feat",
+                        "git push --force-with-lease=feat:abc origin feat",
+                        "git push --force-if-includes origin feat",
+                        "git push --delete origin feat", "git push -d origin feat",
+                        "git push --mirror", "git push --prune origin",
+                        "git push origin +feat", "git push origin +HEAD:feat",
+                        "git push -uf origin feat", "git push origin :feat"):
+            self.assertWrite(command)
+
+    def test_quoted_refspec_push_still_counts(self):
+        for command in ("git push origin '+feat'", 'git push origin "+feat:feat"',
+                        'git push origin ":feat"', "git push origin ':feat'",
+                        "git push origin '--force'",
+                        "git --git-dir /srv/r/.git push -f origin feat"):
+            self.assertWrite(command)
+        for command in ("git push origin feat:feat", "git push origin 'feat:feat'",
+                        "echo 'git push -f'", 'git push origin feat && echo "-f"'):
+            self.assertRead(command)
+
+    def test_force_flag_in_a_later_command_does_not_taint_push(self):
+        self.assertRead("git push origin feat && ls -f")
+
+    def test_gh_pr_edit_and_merge_are_read(self):
+        self.assertRead("gh pr edit 12 --body 'x'")
+        self.assertRead("gh pr merge 12 --squash")
+
+    def test_devnull_redirects_do_not_count_at_gate(self):
+        for command in ("ls /srv >/dev/null", "ls /srv > /dev/null",
+                        "ls /srv 2>/dev/null", "ls /srv &>/dev/null",
+                        "rm -f /tmp/steward-x 2>/dev/null",
+                        "rm -f /tmp/steward-x > /dev/null 2>&1"):
+            self.assertCountsAtGate(command, False)
+
+    def test_devnull_does_not_hide_a_real_write(self):
+        self.assertCountsAtGate("rm -f /srv/project/a.py 2>/dev/null", True)
+        self.assertCountsAtGate("echo x > /srv/project/a.py 2>/dev/null", True)
+
+
+class WriteTargetAllowlistTests(StewardTestCase):
+    """For redirect, tee and heredoc writes, only the write targets decide
+    the exemption, not every path-looking word in the command."""
+
+    # The shape of a command the gate once counted only because of its cd
+    # target: a cd, escaped quotes inside double quotes, parentheses and
+    # semicolons in the text, an append, and a tail after it.
+    REGRESSION = (
+        "cd /srv/tracker && printf '%s\\n' "
+        "\"- 2026-12-03 09:33 EST x. The operator wrote \\\"key unlocked for tracker\\\" "
+        "(after \\\"gpg: signing failed: no agent\\\"). Signed G (key "
+        "ABCDEF0123456789, read outside the sandbox; inside it the keyring is "
+        "hidden and shows E). Local only: nothing fetched, pulled or pushed.\" "
+        ">> team-decisions.md && tail -c 200 team-decisions.md"
+    )
+
+    def counts(self, command, cwd="/srv/project", **env_extra):
+        is_edit, allowlisted = hook.classify_tool_call(
+            "Bash", {"command": command}, self.env_dict(**env_extra), cwd)
+        return is_edit and not allowlisted
+
+    def test_regression_append_to_decisions_file_does_not_count(self):
+        env = self.make_env(STEWARD_DELEGATION_GATE="hard")
+        payload = {"session_id": "wt1", "tool_name": "Bash",
+                   "tool_input": {"command": self.REGRESSION},
+                   "cwd": "/srv/project"}
+        for _ in range(3):
+            self.assertEqual(run_hook("claude", "gate", payload, env).stdout, "")
+
+    def test_append_ignores_cd_target_slug_and_url(self):
+        command = ("cd /srv/repo && echo example-org/example-repo "
+                   "https://github.com/example-org/example-repo/pull/1 >> /srv/repo/memory/board.md")
+        self.assertFalse(self.counts(command))
+
+    def test_several_appends_to_allowlisted_files(self):
+        command = "printf a >> /tmp/steward-a.md && printf b >> board-decisions.md"
+        self.assertFalse(self.counts(command))
+
+    def test_quoted_allowlisted_target(self):
+        self.assertFalse(self.counts('echo x >> "/tmp/my notes.md"'))
+
+    def test_tee_reads_repo_file_writes_tmp(self):
+        self.assertFalse(self.counts("cat /srv/project/src/a.py | tee -a /tmp/steward-log"))
+
+    def test_heredoc_into_claude_md(self):
+        self.assertFalse(self.counts("cd /srv/repo && cat <<EOF > CLAUDE.md\nsee src/a.py\nEOF"))
+
+    def test_relative_target_resolves_against_cd(self):
+        # The session cwd is allowlisted, the cd target is not.
+        self.assertTrue(self.counts("cd /srv/repo && echo x > notes.txt",
+                                    cwd="/tmp/steward-session"))
+        self.assertFalse(self.counts("cd /tmp/steward-x && echo x > notes.txt"))
+
+    def test_relative_cd_resolves_against_cwd(self):
+        self.assertFalse(self.counts("cd ../tracker && echo x >> board-decisions.md"))
+        # The session cwd is allowlisted; the relative cd leaves it.
+        self.assertTrue(self.counts("cd ../../srv/repo && echo x >> notes.txt",
+                                    cwd="/tmp/steward-session"))
+
+    def test_redirect_into_repo_file_counts(self):
+        self.assertTrue(self.counts("echo x > /srv/project/src/a.py"))
+        self.assertTrue(self.counts("echo x >> src/a.py"))
+
+    def test_one_bad_target_counts(self):
+        self.assertTrue(self.counts("echo x | tee /tmp/steward-a /srv/project/b"))
+        self.assertTrue(self.counts("echo a >> /tmp/steward-a && echo b > /srv/project/b"))
+
+    def test_unreadable_target_counts(self):
+        self.assertTrue(self.counts('echo x > "$OUT"'))
+        self.assertTrue(self.counts("echo x > $(mktemp)"))
+        self.assertTrue(self.counts("cd $REPO && echo x > notes.txt", cwd="/tmp/steward-s"))
+        # A cd we cannot follow is not undone by a later relative cd.
+        self.assertTrue(self.counts("cd $REPO && cd sub && echo x > notes.txt",
+                                    cwd="/tmp/steward-s"))
+
+    def test_hash_does_not_hide_a_later_write(self):
+        self.assertTrue(self.counts(
+            "echo a >> /tmp/steward-x.md # note\necho b > /srv/project/src/a.py"))
+        self.assertTrue(self.counts(
+            "echo a >> /tmp/steward-x.md && echo see http://h/p#frag "
+            "&& echo b > /srv/project/src/a.py"))
+
+    def test_fs_verb_on_repo_path_still_counts(self):
+        self.assertTrue(self.counts("echo a >> /tmp/steward.log && rm /srv/project/a.py"))
+        self.assertTrue(self.counts("cp /srv/project/a.py /srv/project/b.py >> /tmp/steward.log"))
+        self.assertTrue(self.counts("mkdir /srv/project/new"))
+
+    def test_other_write_rule_still_counts(self):
+        self.assertTrue(self.counts("echo a >> /tmp/steward.log && sed -i s/a/b/ /srv/project/a.py"))
+        self.assertTrue(self.counts("echo a >> /tmp/steward.log && npm install left-pad"))
+
+    def test_commit_after_allowlisted_append_counts(self):
+        self.assertTrue(self.counts("echo a >> board-decisions.md && git commit -m x"))
+        self.assertTrue(self.counts("echo a >> /tmp/steward.log; git -C /srv/repo commit -m x"))
+
+    def test_forced_push_after_allowlisted_append_counts(self):
+        self.assertTrue(self.counts("echo a >> /tmp/steward.log && git push --force"))
+
+    def test_devnull_and_tmpdir_in_default_allowlist(self):
+        env = self.env_dict(TMPDIR="/var/folders/zz/abc/T/")
+        self.assertTrue(hook.is_allowlisted("/dev/null", env))
+        self.assertTrue(hook.is_allowlisted("/var/folders/zz/abc/T/x/y.txt", env))
+        self.assertFalse(hook.is_allowlisted("/var/folders/zz/abc/T/x/y.txt", self.env_dict()))
+        # A root or relative TMPDIR must never allowlist everything.
+        for value in ("/", "relative/tmp"):
+            self.assertFalse(hook.is_allowlisted("/srv/project/a.py",
+                                                 self.env_dict(TMPDIR=value)))
+
+    def test_write_into_tmpdir_does_not_count(self):
+        self.assertFalse(self.counts("echo x > /var/folders/zz/abc/T/out.txt",
+                                     TMPDIR="/var/folders/zz/abc/T"))
+
+
+class UntrustedCdTests(StewardTestCase):
+    """A cd moves later relative write targets only when it sits at the top
+    level and is joined to the write by &&. Any other cd leaves the shell's
+    directory unknown, so a later relative target counts."""
+
+    def counts(self, command, cwd="/srv/project"):
+        is_edit, allowlisted = hook.classify_tool_call(
+            "Bash", {"command": command}, self.env_dict(), cwd)
+        return is_edit and not allowlisted
+
+    def test_cd_in_a_subshell_or_group_does_not_move_targets(self):
+        self.assertTrue(self.counts("(cd /tmp/x && true); echo x > a.py"))
+        self.assertTrue(self.counts("{ cd /srv/repo; }; echo x > a.py",
+                                    cwd="/tmp/steward-session"))
+        self.assertTrue(self.counts("(cd /tmp/x && echo x > a.txt)"))
+
+    def test_cd_joined_by_anything_but_and_does_not_move_targets(self):
+        self.assertTrue(self.counts("cd /tmp/nope; echo x > a.py"))
+        self.assertTrue(self.counts("cd /tmp/x || true && echo x > a.txt"))
+        self.assertTrue(self.counts("cd /tmp/x | echo x > a.txt"))
+        self.assertTrue(self.counts("cd /tmp/x && true; echo x > a.txt"))
+        self.assertTrue(self.counts("cd /srv/repo; echo x > notes.txt",
+                                    cwd="/tmp/steward-session"))
+
+    def test_other_directory_changes_do_not_move_targets(self):
+        self.assertTrue(self.counts("pushd /srv/repo; echo x > a.py",
+                                    cwd="/tmp/steward-session"))
+        self.assertTrue(self.counts("builtin cd /srv/repo && echo x > a.py",
+                                    cwd="/tmp/steward-session"))
+
+    def test_cd_and_write_in_one_and_chain_stays_free(self):
+        self.assertFalse(self.counts("cd /tmp/x && echo x > a.txt"))
+        self.assertFalse(self.counts("cd /tmp/x && cat a | tee b.txt"))
+        self.assertFalse(self.counts("echo hi; cd /tmp/x && echo x > a.txt"))
+
+    def test_absolute_target_after_untrusted_cd_is_judged_as_written(self):
+        self.assertFalse(self.counts("(cd /srv && ls); echo x >> /tmp/steward.log"))
+        self.assertTrue(self.counts("cd /tmp/x; echo x > /srv/project/a.py"))
+
+
+class PathNormalisationTests(StewardTestCase):
+    """".." is resolved before a path is matched, in targets and in TMPDIR."""
+
+    def counts(self, command, cwd="/srv/project", **env_extra):
+        is_edit, allowlisted = hook.classify_tool_call(
+            "Bash", {"command": command}, self.env_dict(**env_extra), cwd)
+        return is_edit and not allowlisted
+
+    def test_dotdot_target_leaving_tmp_counts(self):
+        self.assertFalse(hook.is_allowlisted("/tmp/../srv/repo/x", self.env_dict()))
+        self.assertTrue(self.counts("echo x > /tmp/../srv/repo/x"))
+        self.assertTrue(self.counts("echo x | tee /tmp/a/../../srv/repo/x"))
+
+    def test_dotdot_target_leaving_config_dir_counts(self):
+        # Enough ".." to reach "/" wherever the temp config dir sits.
+        escaped = os.path.join(self.config, *([".."] * 30), "srv", "repo", "x")
+        self.assertFalse(hook.is_allowlisted(escaped, self.env_dict()))
+        self.assertTrue(self.counts("echo x > %s" % escaped))
+        is_edit, allowlisted = hook.classify_tool_call(
+            "Write", {"file_path": escaped, "content": "x"}, self.env_dict(), "/srv/project")
+        self.assertTrue(is_edit and not allowlisted)
+
+    def test_dotdot_target_staying_in_tmp_is_free(self):
+        self.assertFalse(self.counts("echo x > /tmp/a/../b.txt"))
+
+    def test_tmpdir_resolving_to_root_or_one_component_is_ignored(self):
+        for value in ("/srv/..", "/tmp/..", "/tmp/../", "/srv/../..", "/srv", "//"):
+            env = self.env_dict(TMPDIR=value)
+            for path in ("/srv/project/a.py", "/private/etc/x", "/usr/x", "/srv/x"):
+                self.assertFalse(hook.is_allowlisted(path, env), (value, path))
+        self.assertTrue(self.counts("echo x > /srv/project/a.py", TMPDIR="/srv/.."))
+
+    def test_tmpdir_with_dotdot_inside_a_real_dir_still_works(self):
+        env = self.env_dict(TMPDIR="/var/folders/zz/abc/T/sub/..")
+        self.assertTrue(hook.is_allowlisted("/var/folders/zz/abc/T/x.txt", env))
+        self.assertFalse(hook.is_allowlisted("/var/folders/zz/other/x.txt", env))
+
+
+class SmallProseEditTests(StewardTestCase):
+    """An Edit or MultiEdit of at most 10 lines in a prose file is trivial."""
+
+    def counts(self, tool_name, tool_input, harness="claude"):
+        is_edit, allowlisted = hook.classify_tool_call(
+            tool_name, tool_input, self.env_dict(), "/srv/project", harness)
+        return is_edit and not allowlisted
+
+    @staticmethod
+    def lines(n):
+        return "\n".join("line %d" % i for i in range(n))
+
+    def edit(self, path, old_lines, new_lines, **extra):
+        data = {"file_path": path, "old_string": self.lines(old_lines),
+                "new_string": self.lines(new_lines)}
+        data.update(extra)
+        return data
+
+    def test_small_edit_in_each_prose_extension_is_trivial(self):
+        for ext in (".md", ".markdown", ".txt", ".html", ".htm", ".MD"):
+            self.assertFalse(self.counts("Edit", self.edit("/srv/project/doc" + ext, 3, 4)), ext)
+
+    def test_ten_lines_is_the_limit(self):
+        self.assertFalse(self.counts("Edit", self.edit("/srv/project/README.md", 10, 10)))
+        self.assertTrue(self.counts("Edit", self.edit("/srv/project/README.md", 11, 2)))
+        self.assertTrue(self.counts("Edit", self.edit("/srv/project/README.md", 2, 11)))
+
+    def test_code_test_and_config_files_still_count(self):
+        for path in ("/srv/project/src/a.py", "/srv/project/tests/test_a.py",
+                     "/srv/project/config.yaml", "/srv/project/package.json",
+                     "/srv/project/Makefile", "/srv/project/notes.md.py"):
+            self.assertTrue(self.counts("Edit", self.edit(path, 1, 1)), path)
+
+    def test_replace_all_still_counts(self):
+        # One line replaced everywhere can change far more than 10 lines.
+        self.assertTrue(self.counts("Edit", self.edit("/srv/project/a.md", 1, 1, replace_all=True)))
+
+    def test_multiedit_sums_lines(self):
+        small = {"file_path": "/srv/project/a.md", "edits": [
+            {"old_string": self.lines(5), "new_string": self.lines(5)},
+            {"old_string": self.lines(5), "new_string": self.lines(5)}]}
+        self.assertFalse(self.counts("MultiEdit", small))
+        big = {"file_path": "/srv/project/a.md", "edits": [
+            {"old_string": self.lines(6), "new_string": self.lines(1)},
+            {"old_string": self.lines(6), "new_string": self.lines(1)}]}
+        self.assertTrue(self.counts("MultiEdit", big))
+
+    def test_multiedit_replace_all_or_code_file_counts(self):
+        mixed = {"file_path": "/srv/project/a.md", "edits": [
+            {"old_string": "a", "new_string": "b"},
+            {"file_path": "/srv/project/a.py", "old_string": "a", "new_string": "b"}]}
+        self.assertTrue(self.counts("MultiEdit", mixed))
+        replace_all = {"file_path": "/srv/project/a.md", "edits": [
+            {"old_string": "a", "new_string": "b", "replace_all": True}]}
+        self.assertTrue(self.counts("MultiEdit", replace_all))
+
+    def test_write_and_notebook_edit_still_count(self):
+        self.assertTrue(self.counts("Write", {"file_path": "/srv/project/a.md", "content": "x"}))
+        self.assertTrue(self.counts("NotebookEdit", {"notebook_path": "/srv/project/a.ipynb",
+                                                     "new_source": "x"}))
+
+    def test_copilot_and_pi_edits_are_unchanged(self):
+        # The rule reads Claude Code's Edit and MultiEdit fields only.
+        self.assertTrue(self.counts("Edit", {"path": "/srv/project/a.md",
+                                             "old_str": "a", "new_str": "b"}, "copilot"))
+        self.assertTrue(self.counts("edit", {"path": "/srv/project/a.md",
+                                             "oldText": "a", "newText": "b"}, "pi"))
+
+    def test_many_small_prose_edits_in_a_row_pass_the_gate(self):
+        env = self.make_env(STEWARD_DELEGATION_GATE="hard")
+        payload = {"session_id": "sp1", "tool_name": "Edit",
+                   "tool_input": self.edit("/srv/project/README.md", 2, 3)}
+        for _ in range(3):
+            self.assertEqual(run_hook("claude", "gate", payload, env).stdout, "")
+
+    def test_large_prose_edit_still_gates(self):
+        env = self.make_env(STEWARD_DELEGATION_GATE="hard")
+        payload = {"session_id": "sp2", "tool_name": "Edit",
+                   "tool_input": self.edit("/srv/project/README.md", 12, 12)}
+        run_hook("claude", "gate", payload, env)
+        out = json.loads(run_hook("claude", "gate", payload, env).stdout)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
-        reason = out["hookSpecificOutput"]["permissionDecisionReason"]
-        self.assertTrue(reason.startswith("steward delegation gate"))
-        self.assertIn("#2", reason)
 
 
 class GateMessageTests(StewardTestCase):
