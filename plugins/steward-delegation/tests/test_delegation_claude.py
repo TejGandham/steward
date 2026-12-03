@@ -199,7 +199,7 @@ class GateCounterTests(StewardTestCase):
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
         payload = {
             "session_id": "s-multi", "tool_name": "MultiEdit",
-            "tool_input": {"file_path": "/some/where/f.txt", "edits": [{"old_string": "a", "new_string": "b"}]},
+            "tool_input": {"file_path": "/some/where/f.py", "edits": [{"old_string": "a", "new_string": "b"}]},
         }
         run_hook("claude", "gate", payload, env)
         result = run_hook("claude", "gate", payload, env)
@@ -210,7 +210,7 @@ class GateCounterTests(StewardTestCase):
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
         payload = {
             "session_id": "s-multi2", "tool_name": "MultiEdit",
-            "tool_input": {"edits": [{"file_path": "/some/where/f.txt", "old_string": "a", "new_string": "b"}]},
+            "tool_input": {"edits": [{"file_path": "/some/where/f.py", "old_string": "a", "new_string": "b"}]},
         }
         run_hook("claude", "gate", payload, env)
         result = run_hook("claude", "gate", payload, env)
@@ -903,6 +903,90 @@ class WriteTargetAllowlistTests(StewardTestCase):
     def test_write_into_tmpdir_does_not_count(self):
         self.assertFalse(self.counts("echo x > /var/folders/zz/abc/T/out.txt",
                                      TMPDIR="/var/folders/zz/abc/T"))
+
+
+class SmallProseEditTests(StewardTestCase):
+    """An Edit or MultiEdit of at most 10 lines in a prose file is trivial."""
+
+    def counts(self, tool_name, tool_input, harness="claude"):
+        is_edit, allowlisted = hook.classify_tool_call(
+            tool_name, tool_input, self.env_dict(), "/srv/project", harness)
+        return is_edit and not allowlisted
+
+    @staticmethod
+    def lines(n):
+        return "\n".join("line %d" % i for i in range(n))
+
+    def edit(self, path, old_lines, new_lines, **extra):
+        data = {"file_path": path, "old_string": self.lines(old_lines),
+                "new_string": self.lines(new_lines)}
+        data.update(extra)
+        return data
+
+    def test_small_edit_in_each_prose_extension_is_trivial(self):
+        for ext in (".md", ".markdown", ".txt", ".html", ".htm", ".MD"):
+            self.assertFalse(self.counts("Edit", self.edit("/srv/project/doc" + ext, 3, 4)), ext)
+
+    def test_ten_lines_is_the_limit(self):
+        self.assertFalse(self.counts("Edit", self.edit("/srv/project/README.md", 10, 10)))
+        self.assertTrue(self.counts("Edit", self.edit("/srv/project/README.md", 11, 2)))
+        self.assertTrue(self.counts("Edit", self.edit("/srv/project/README.md", 2, 11)))
+
+    def test_code_test_and_config_files_still_count(self):
+        for path in ("/srv/project/src/a.py", "/srv/project/tests/test_a.py",
+                     "/srv/project/config.yaml", "/srv/project/package.json",
+                     "/srv/project/Makefile", "/srv/project/notes.md.py"):
+            self.assertTrue(self.counts("Edit", self.edit(path, 1, 1)), path)
+
+    def test_replace_all_still_counts(self):
+        # One line replaced everywhere can change far more than 10 lines.
+        self.assertTrue(self.counts("Edit", self.edit("/srv/project/a.md", 1, 1, replace_all=True)))
+
+    def test_multiedit_sums_lines(self):
+        small = {"file_path": "/srv/project/a.md", "edits": [
+            {"old_string": self.lines(5), "new_string": self.lines(5)},
+            {"old_string": self.lines(5), "new_string": self.lines(5)}]}
+        self.assertFalse(self.counts("MultiEdit", small))
+        big = {"file_path": "/srv/project/a.md", "edits": [
+            {"old_string": self.lines(6), "new_string": self.lines(1)},
+            {"old_string": self.lines(6), "new_string": self.lines(1)}]}
+        self.assertTrue(self.counts("MultiEdit", big))
+
+    def test_multiedit_replace_all_or_code_file_counts(self):
+        mixed = {"file_path": "/srv/project/a.md", "edits": [
+            {"old_string": "a", "new_string": "b"},
+            {"file_path": "/srv/project/a.py", "old_string": "a", "new_string": "b"}]}
+        self.assertTrue(self.counts("MultiEdit", mixed))
+        replace_all = {"file_path": "/srv/project/a.md", "edits": [
+            {"old_string": "a", "new_string": "b", "replace_all": True}]}
+        self.assertTrue(self.counts("MultiEdit", replace_all))
+
+    def test_write_and_notebook_edit_still_count(self):
+        self.assertTrue(self.counts("Write", {"file_path": "/srv/project/a.md", "content": "x"}))
+        self.assertTrue(self.counts("NotebookEdit", {"notebook_path": "/srv/project/a.ipynb",
+                                                     "new_source": "x"}))
+
+    def test_copilot_and_pi_edits_are_unchanged(self):
+        # The rule reads Claude Code's Edit and MultiEdit fields only.
+        self.assertTrue(self.counts("Edit", {"path": "/srv/project/a.md",
+                                             "old_str": "a", "new_str": "b"}, "copilot"))
+        self.assertTrue(self.counts("edit", {"path": "/srv/project/a.md",
+                                             "oldText": "a", "newText": "b"}, "pi"))
+
+    def test_many_small_prose_edits_in_a_row_pass_the_gate(self):
+        env = self.make_env(STEWARD_DELEGATION_GATE="hard")
+        payload = {"session_id": "sp1", "tool_name": "Edit",
+                   "tool_input": self.edit("/srv/project/README.md", 2, 3)}
+        for _ in range(3):
+            self.assertEqual(run_hook("claude", "gate", payload, env).stdout, "")
+
+    def test_large_prose_edit_still_gates(self):
+        env = self.make_env(STEWARD_DELEGATION_GATE="hard")
+        payload = {"session_id": "sp2", "tool_name": "Edit",
+                   "tool_input": self.edit("/srv/project/README.md", 12, 12)}
+        run_hook("claude", "gate", payload, env)
+        out = json.loads(run_hook("claude", "gate", payload, env).stdout)
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
 
 
 class GateMessageTests(StewardTestCase):

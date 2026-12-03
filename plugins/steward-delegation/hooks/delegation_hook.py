@@ -961,12 +961,56 @@ def _classify_copilot_edit(tool_input, env, cwd):
     return True, is_allowlisted(path, env, cwd, "copilot")
 
 
+SMALL_EDIT_MAX_LINES = 10
+_PROSE_EXTENSIONS = (".md", ".markdown", ".txt", ".html", ".htm")
+
+
+def _line_count(text):
+    if not isinstance(text, str):
+        return None
+    return len(text.splitlines())
+
+
+def is_small_prose_edit(tool_name, tool_input):
+    """True for a Claude Code Edit or MultiEdit that changes at most 10
+    lines of old text and at most 10 lines of new text (summed across a
+    MultiEdit) in a prose file. replace_all can touch any number of
+    lines, so it never qualifies."""
+    if tool_name == "Edit":
+        edits = [tool_input]
+    elif tool_name == "MultiEdit":
+        edits = tool_input.get("edits")
+        if not isinstance(edits, list) or not edits:
+            return False
+    else:
+        return False
+    paths = [direct_edit_file_path(tool_name, tool_input)]
+    old_total = new_total = 0
+    for edit in edits:
+        if not isinstance(edit, dict) or edit.get("replace_all"):
+            return False
+        if edit is not tool_input and edit.get("file_path"):
+            paths.append(edit.get("file_path"))
+        old_lines = _line_count(edit.get("old_string"))
+        new_lines = _line_count(edit.get("new_string"))
+        if old_lines is None or new_lines is None:
+            return False
+        old_total += old_lines
+        new_total += new_lines
+    if old_total > SMALL_EDIT_MAX_LINES or new_total > SMALL_EDIT_MAX_LINES:
+        return False
+    return all(isinstance(p, str) and p.lower().endswith(_PROSE_EXTENSIONS)
+               for p in paths)
+
+
 def classify_tool_call(tool_name, tool_input, env, cwd=None, harness="claude"):
     """Returns (is_direct_edit, is_allowlisted)."""
     if harness == "copilot" and tool_name in ("Edit", "Write"):
         return _classify_copilot_edit(tool_input, env, cwd)
     if not isinstance(tool_input, dict):
         tool_input = {}
+    if is_small_prose_edit(tool_name, tool_input):
+        return False, False
     if tool_name in _DIRECT_EDIT_TOOLS:
         path = direct_edit_file_path(tool_name, tool_input)
         if not path:
