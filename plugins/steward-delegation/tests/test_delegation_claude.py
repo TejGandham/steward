@@ -807,15 +807,16 @@ class WriteTargetAllowlistTests(StewardTestCase):
     """For redirect, tee and heredoc writes, only the write targets decide
     the exemption, not every path-looking word in the command."""
 
-    # A real command the gate counted on 2026-12-03, only because of the
-    # cd target.
+    # The shape of a command the gate once counted only because of its cd
+    # target: a cd, escaped quotes inside double quotes, parentheses and
+    # semicolons in the text, an append, and a tail after it.
     REGRESSION = (
-        "cd /Users/tej/src/oa-onboarding-tracker && printf '%s\\n' "
-        "\"- 2026-12-03 09:33 EST x. TEJ TYPED \\\"gpg unlocked for tracker\\\" "
-        "(after \\\"gpg: signing failed: No pinentry\\\"). Signed G (key "
-        "9181945BD65DA1CA, read outside the sandbox; inside it the keyring is "
+        "cd /srv/tracker && printf '%s\\n' "
+        "\"- 2026-12-03 09:33 EST x. The operator wrote \\\"key unlocked for tracker\\\" "
+        "(after \\\"gpg: signing failed: no agent\\\"). Signed G (key "
+        "ABCDEF0123456789, read outside the sandbox; inside it the keyring is "
         "hidden and shows E). Local only: nothing fetched, pulled or pushed.\" "
-        ">> scs-in-axo071-decisions.md && tail -c 200 scs-in-axo071-decisions.md"
+        ">> team-decisions.md && tail -c 200 team-decisions.md"
     )
 
     def counts(self, command, cwd="/srv/project", **env_extra):
@@ -827,13 +828,13 @@ class WriteTargetAllowlistTests(StewardTestCase):
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
         payload = {"session_id": "wt1", "tool_name": "Bash",
                    "tool_input": {"command": self.REGRESSION},
-                   "cwd": "/Users/tej/src/AXO071"}
+                   "cwd": "/srv/project"}
         for _ in range(3):
             self.assertEqual(run_hook("claude", "gate", payload, env).stdout, "")
 
     def test_append_ignores_cd_target_slug_and_url(self):
-        command = ("cd /srv/repo && echo axomic/AXO071 "
-                   "https://github.com/axomic/AXO071/pull/1 >> /srv/repo/memory/board.md")
+        command = ("cd /srv/repo && echo example-org/example-repo "
+                   "https://github.com/example-org/example-repo/pull/1 >> /srv/repo/memory/board.md")
         self.assertFalse(self.counts(command))
 
     def test_several_appends_to_allowlisted_files(self):
