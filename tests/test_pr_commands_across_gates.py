@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -40,6 +41,12 @@ class PrCommandAcrossGatesTests(unittest.TestCase):
             "CLAUDE_CONFIG_DIR": os.path.join(self.tmp, "config"),
             "STEWARD_DELEGATION_GATE": "hard",
         })
+        # Ten direct edits already ran, the gate's limit: had a PR command
+        # counted, the delegation gate would deny it.
+        counter_dir = os.path.join(self.tmp, "state", "steward-delegation")
+        os.makedirs(counter_dir)
+        with open(os.path.join(counter_dir, "pr-both.json"), "w", encoding="utf-8") as f:
+            json.dump({"count": 10, "last": time.time()}, f)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
