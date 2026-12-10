@@ -105,6 +105,19 @@ class StewardTestCase(unittest.TestCase):
             f.write(content)
         return path
 
+    def prime_gate(self, session_id, count=10, last=None):
+        """Set a session's direct-edit counter as if `count` direct edits
+        (default: the gate's limit of 10) had just run on the main thread,
+        so the next counted edit is #count+1. Writes the same file the hook
+        keeps under XDG_STATE_HOME."""
+        import re
+        import time
+        state_dir = os.path.join(self.state, "steward-delegation")
+        os.makedirs(state_dir, exist_ok=True)
+        name = re.sub(r"[^A-Za-z0-9_.-]", "_", session_id)[:200] + ".json"
+        with open(os.path.join(state_dir, name), "w", encoding="utf-8") as f:
+            json.dump({"count": count, "last": time.time() if last is None else last}, f)
+
     def make_env(self, **extra):
         env = os.environ.copy()
         for key in _CLEARED_ENV:

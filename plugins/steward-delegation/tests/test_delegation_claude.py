@@ -97,12 +97,13 @@ class SessionStartTests(StewardTestCase):
 
 class GateSubagentAndOffTests(StewardTestCase):
     def test_allows_inside_subagent_via_agent_id(self):
-        env = self.make_env()
+        env = self.make_env(STEWARD_DELEGATION_GATE="hard")
         payload = {
             "session_id": "s1", "tool_name": "Write",
             "tool_input": {"file_path": "/some/where/file.txt", "content": "x"},
             "agent_id": "agent-123",
         }
+        self.prime_gate("s1")
         result = run_hook("claude", "gate", payload, env)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
@@ -110,13 +111,13 @@ class GateSubagentAndOffTests(StewardTestCase):
     def test_agent_type_alone_does_not_exempt(self):
         # agent_type is set for whole sessions started with --agent; those
         # are main threads the gate must still cover.
-        env = self.make_env()
+        env = self.make_env(STEWARD_DELEGATION_GATE="hard")
         payload = {
             "session_id": "s-agent-type", "tool_name": "Write",
             "tool_input": {"file_path": "/some/where/file.txt", "content": "x"},
             "agent_type": "some-persona",
         }
-        run_hook("claude", "gate", payload, env)
+        self.prime_gate("s-agent-type")
         second = run_hook("claude", "gate", payload, env)
         out = json.loads(second.stdout)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
@@ -127,7 +128,7 @@ class GateSubagentAndOffTests(StewardTestCase):
             "session_id": "s2", "tool_name": "Write",
             "tool_input": {"file_path": "/some/where/file.txt", "content": "x"},
         }
-        run_hook("claude", "gate", payload, env)
+        self.prime_gate("s2")
         second = run_hook("claude", "gate", payload, env)
         self.assertEqual(second.returncode, 0)
         self.assertEqual(second.stdout, "")
@@ -140,35 +141,36 @@ class GateCounterTests(StewardTestCase):
             "tool_input": {"file_path": path, "content": "x"},
         }
 
-    def test_first_direct_edit_allowed(self):
-        env = self.make_env()
+    def test_edits_up_to_the_limit_allowed(self):
+        env = self.make_env(STEWARD_DELEGATION_GATE="hard")
+        self.prime_gate("s3", count=9)
         result = run_hook("claude", "gate", self._edit_payload("s3"), env)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
 
-    def test_second_direct_edit_denied_hard(self):
+    def test_edit_past_the_limit_denied_hard(self):
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
-        run_hook("claude", "gate", self._edit_payload("s4"), env)
+        self.prime_gate("s4")
         result = run_hook("claude", "gate", self._edit_payload("s4"), env)
         out = json.loads(result.stdout)
         self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "PreToolUse")
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
-        self.assertIn("#2", out["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertIn("#11", out["hookSpecificOutput"]["permissionDecisionReason"])
         self.assertIn("steward-delegation:coder-opus-medium", out["hookSpecificOutput"]["permissionDecisionReason"])
 
     def test_soft_mode_returns_context_without_permission_decision(self):
         # An "allow" skips the permission prompt entirely; soft mode is a
         # reminder, not a permission grant, so it must omit the key.
         env = self.make_env(STEWARD_DELEGATION_GATE="soft")
-        run_hook("claude", "gate", self._edit_payload("s5"), env)
+        self.prime_gate("s5")
         result = run_hook("claude", "gate", self._edit_payload("s5"), env)
         out = json.loads(result.stdout)
         self.assertNotIn("permissionDecision", out["hookSpecificOutput"])
-        self.assertIn("#2", out["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("#11", out["hookSpecificOutput"]["additionalContext"])
 
     def test_counter_reset_by_delegated(self):
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
-        run_hook("claude", "gate", self._edit_payload("s6"), env)
+        self.prime_gate("s6")
         run_hook("claude", "delegated", {"session_id": "s6"}, env)
         result = run_hook("claude", "gate", self._edit_payload("s6"), env)
         # after reset, this is edit #1 again: allowed
@@ -176,24 +178,19 @@ class GateCounterTests(StewardTestCase):
 
     def test_ttl_reset(self):
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
-        run_hook("claude", "gate", self._edit_payload("s7"), env)
-        state_file = os.path.join(self.state, "steward-delegation", "s7.json")
-        with open(state_file, encoding="utf-8") as f:
-            data = json.load(f)
-        data["last"] = time.time() - 700
-        with open(state_file, "w", encoding="utf-8") as f:
-            json.dump(data, f)
+        self.prime_gate("s7", last=time.time() - 700)
         result = run_hook("claude", "gate", self._edit_payload("s7"), env)
         # TTL expired: counter reset, so this is edit #1 again
         self.assertEqual(result.stdout, "")
 
     def test_denied_attempt_still_increments_counter(self):
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
+        self.prime_gate("s8")
         run_hook("claude", "gate", self._edit_payload("s8"), env)
         run_hook("claude", "gate", self._edit_payload("s8"), env)
         third = run_hook("claude", "gate", self._edit_payload("s8"), env)
         out = json.loads(third.stdout)
-        self.assertIn("#3", out["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertIn("#13", out["hookSpecificOutput"]["permissionDecisionReason"])
 
     def test_multiedit_classified_like_edit(self):
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
@@ -201,7 +198,7 @@ class GateCounterTests(StewardTestCase):
             "session_id": "s-multi", "tool_name": "MultiEdit",
             "tool_input": {"file_path": "/some/where/f.py", "edits": [{"old_string": "a", "new_string": "b"}]},
         }
-        run_hook("claude", "gate", payload, env)
+        self.prime_gate("s-multi")
         result = run_hook("claude", "gate", payload, env)
         out = json.loads(result.stdout)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
@@ -212,7 +209,7 @@ class GateCounterTests(StewardTestCase):
             "session_id": "s-multi2", "tool_name": "MultiEdit",
             "tool_input": {"edits": [{"file_path": "/some/where/f.py", "old_string": "a", "new_string": "b"}]},
         }
-        run_hook("claude", "gate", payload, env)
+        self.prime_gate("s-multi2")
         result = run_hook("claude", "gate", payload, env)
         out = json.loads(result.stdout)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
@@ -246,7 +243,7 @@ class GateModeFileTests(StewardTestCase):
     def test_file_overrides_env_var(self):
         self._write_gate_file("off")
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
-        run_hook("claude", "gate", self._edit_payload("sf1"), env)
+        self.prime_gate("sf1")
         result = run_hook("claude", "gate", self._edit_payload("sf1"), env)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
@@ -254,24 +251,25 @@ class GateModeFileTests(StewardTestCase):
     def test_invalid_file_value_falls_back_to_env(self):
         self._write_gate_file("banana\n")
         env = self.make_env(STEWARD_DELEGATION_GATE="soft")
-        run_hook("claude", "gate", self._edit_payload("sf2"), env)
+        self.prime_gate("sf2")
         result = run_hook("claude", "gate", self._edit_payload("sf2"), env)
         out = json.loads(result.stdout)
         self.assertNotIn("permissionDecision", out["hookSpecificOutput"])
         self.assertIn("additionalContext", out["hookSpecificOutput"])
 
-    def test_invalid_file_and_no_env_defaults_hard(self):
+    def test_invalid_file_and_no_env_defaults_soft(self):
         self._write_gate_file("nonsense")
         env = self.make_env()
-        run_hook("claude", "gate", self._edit_payload("sf3"), env)
+        self.prime_gate("sf3")
         result = run_hook("claude", "gate", self._edit_payload("sf3"), env)
         out = json.loads(result.stdout)
-        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertNotIn("permissionDecision", out["hookSpecificOutput"])
+        self.assertIn("#11", out["hookSpecificOutput"]["additionalContext"])
 
     def test_file_whitespace_trimmed(self):
         self._write_gate_file("  soft  \n")
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
-        run_hook("claude", "gate", self._edit_payload("sf4"), env)
+        self.prime_gate("sf4")
         result = run_hook("claude", "gate", self._edit_payload("sf4"), env)
         out = json.loads(result.stdout)
         self.assertNotIn("permissionDecision", out["hookSpecificOutput"])
@@ -288,14 +286,14 @@ class GateAllowlistTests(StewardTestCase):
     def test_config_dir_path_allowlisted(self):
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
         path = os.path.join(self.config, "steward-delegation", "notes.md")
-        run_hook("claude", "gate", self._payload("sa1", path), env)
+        self.prime_gate("sa1")
         result = run_hook("claude", "gate", self._payload("sa1", path), env)
         self.assertEqual(result.stdout, "")
 
     def test_tmp_path_allowlisted(self):
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
         path = "/tmp/steward-test-fixture/notes.md"
-        run_hook("claude", "gate", self._payload("sa2", path), env)
+        self.prime_gate("sa2")
         result = run_hook("claude", "gate", self._payload("sa2", path), env)
         self.assertEqual(result.stdout, "")
 
@@ -305,21 +303,21 @@ class GateAllowlistTests(StewardTestCase):
         # platforms, which would pass this test for the wrong reason.
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
         path = "/srv/project/CLAUDE.md"
-        run_hook("claude", "gate", self._payload("sa3", path), env)
+        self.prime_gate("sa3")
         result = run_hook("claude", "gate", self._payload("sa3", path), env)
         self.assertEqual(result.stdout, "")
 
     def test_memory_dir_allowlisted(self):
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
         path = "/srv/project/memory/notes.md"
-        run_hook("claude", "gate", self._payload("sa4", path), env)
+        self.prime_gate("sa4")
         result = run_hook("claude", "gate", self._payload("sa4", path), env)
         self.assertEqual(result.stdout, "")
 
     def test_non_allowlisted_path_still_gates(self):
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
         path = "/srv/project/src/main.py"
-        run_hook("claude", "gate", self._payload("sa5", path), env)
+        self.prime_gate("sa5")
         result = run_hook("claude", "gate", self._payload("sa5", path), env)
         out = json.loads(result.stdout)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
@@ -331,7 +329,7 @@ class GateAllowlistTests(StewardTestCase):
             "session_id": "sa6", "tool_name": "Bash",
             "tool_input": {"command": "echo hi > %s" % cmd_path},
         }
-        run_hook("claude", "gate", payload, env)
+        self.prime_gate("sa6")
         result = run_hook("claude", "gate", payload, env)
         self.assertEqual(result.stdout, "")
 
@@ -343,7 +341,7 @@ class GateAllowlistTests(StewardTestCase):
             "session_id": "sa7", "tool_name": "Bash",
             "tool_input": {"command": "cat %s > %s" % (cmd_path, other_path)},
         }
-        run_hook("claude", "gate", payload, env)
+        self.prime_gate("sa7")
         result = run_hook("claude", "gate", payload, env)
         out = json.loads(result.stdout)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
@@ -640,7 +638,7 @@ class AllowlistCwdResolutionTests(StewardTestCase):
             "tool_input": {"file_path": "CLAUDE.md", "content": "x"},
             "cwd": "/some/project",
         }
-        run_hook("claude", "gate", payload, env)
+        self.prime_gate("cw1")
         result = run_hook("claude", "gate", payload, env)
         # exempt every time: this always resolves to an allowlisted path
         self.assertEqual(result.stdout, "")
@@ -716,6 +714,7 @@ class PrBodyIsNotThisPluginsJobTests(StewardTestCase):
                         "gh pr merge 1 --squash"):
             payload = {"session_id": "p3", "tool_name": "Bash",
                        "tool_input": {"command": command}}
+            self.prime_gate("p3")
             for _ in range(3):
                 result = run_hook("claude", "gate", payload, env)
                 self.assertEqual(result.returncode, 0)
@@ -829,6 +828,7 @@ class WriteTargetAllowlistTests(StewardTestCase):
         payload = {"session_id": "wt1", "tool_name": "Bash",
                    "tool_input": {"command": self.REGRESSION},
                    "cwd": "/srv/project"}
+        self.prime_gate("wt1")
         for _ in range(3):
             self.assertEqual(run_hook("claude", "gate", payload, env).stdout, "")
 
@@ -1066,6 +1066,7 @@ class SmallProseEditTests(StewardTestCase):
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
         payload = {"session_id": "sp1", "tool_name": "Edit",
                    "tool_input": self.edit("/srv/project/README.md", 2, 3)}
+        self.prime_gate("sp1")
         for _ in range(3):
             self.assertEqual(run_hook("claude", "gate", payload, env).stdout, "")
 
@@ -1073,16 +1074,16 @@ class SmallProseEditTests(StewardTestCase):
         env = self.make_env(STEWARD_DELEGATION_GATE="hard")
         payload = {"session_id": "sp2", "tool_name": "Edit",
                    "tool_input": self.edit("/srv/project/README.md", 12, 12)}
-        run_hook("claude", "gate", payload, env)
+        self.prime_gate("sp2")
         out = json.loads(run_hook("claude", "gate", payload, env).stdout)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
 
 
 class GateMessageTests(StewardTestCase):
     def test_message_names_new_profiles_path_and_env(self):
-        msg = hook.gate_message(2, self.config)
+        msg = hook.gate_message(11, self.config, "claude", "hard")
         self.assertTrue(msg.startswith("steward delegation gate"))
-        self.assertIn("#2", msg)
+        self.assertIn("#11", msg)
         self.assertIn("steward-delegation:coder-opus-medium", msg)
         self.assertIn("steward-delegation:mechanic-haiku-medium", msg)
         self.assertIn(os.path.join(self.config, "steward-delegation", "gate"), msg)
@@ -1090,27 +1091,27 @@ class GateMessageTests(StewardTestCase):
         self.assertNotIn("steward:", msg)
 
     def test_denied_reason_carries_the_message(self):
-        env = self.make_env()
+        env = self.make_env(STEWARD_DELEGATION_GATE="hard")
         payload = {
             "session_id": "gm1", "tool_name": "Write",
             "tool_input": {"file_path": "/some/where/file.txt", "content": "x"},
         }
-        run_hook("claude", "gate", payload, env)
+        self.prime_gate("gm1")
         result = run_hook("claude", "gate", payload, env)
         reason = json.loads(result.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
-        self.assertEqual(reason, hook.gate_message(2, self.config))
+        self.assertEqual(reason, hook.gate_message(11, self.config, "claude", "hard"))
 
     def test_old_gate_file_and_env_are_ignored(self):
         old_file = os.path.join(self.config, "steward", "gate")
         os.makedirs(os.path.dirname(old_file), exist_ok=True)
         with open(old_file, "w", encoding="utf-8") as f:
             f.write("off")
-        env = self.make_env(STEWARD_GATE="off")
+        env = self.make_env(STEWARD_GATE="off", STEWARD_DELEGATION_GATE="hard")
         payload = {
             "session_id": "gm2", "tool_name": "Write",
             "tool_input": {"file_path": "/some/where/file.txt", "content": "x"},
         }
-        run_hook("claude", "gate", payload, env)
+        self.prime_gate("gm2")
         result = run_hook("claude", "gate", payload, env)
         out = json.loads(result.stdout)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")

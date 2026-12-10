@@ -43,7 +43,7 @@ class ManifestTests(unittest.TestCase):
 
     def test_name_and_version(self):
         self.assertEqual(self.manifest["name"], "steward-orchestration")
-        self.assertEqual(self.manifest["version"], "1.0.2")
+        self.assertEqual(self.manifest["version"], "1.0.3")
 
     def test_branding(self):
         self.assertEqual(self.manifest["displayName"], "Steward Orchestration")

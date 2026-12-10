@@ -87,8 +87,9 @@ class PiGateTests(PiHarnessCase):
             "tool_input": {"path": path, "content": "x"}, "cwd": "/some/where",
         }
 
-    def test_second_lowercase_write_denied_with_pi_profile_names(self):
+    def test_lowercase_write_past_the_limit_denied_with_pi_profile_names(self):
         env = self.pi_env(STEWARD_DELEGATION_GATE="hard")
+        self.prime_gate("pg1", count=9)
         self.assertEqual(run_hook("pi", "gate", self._write("pg1"), env).stdout, "")
         out = json.loads(run_hook("pi", "gate", self._write("pg1"), env).stdout)
         reason = out["hookSpecificOutput"]["permissionDecisionReason"]
@@ -109,7 +110,7 @@ class PiGateTests(PiHarnessCase):
             "session_id": "pg2", "tool_name": "edit",
             "tool_input": {"path": "/tmp/scratch.txt", "edits": []},
         }
-        run_hook("pi", "gate", payload, env)
+        self.prime_gate("pg2")
         # /tmp is allowlisted, so the edit is exempt every time
         self.assertEqual(run_hook("pi", "gate", payload, env).stdout, "")
 
@@ -120,7 +121,7 @@ class PiGateTests(PiHarnessCase):
             "session_id": "pg8", "tool_name": "write",
             "tool_input": {"path": "/some/where/main.ts", "file_path": "/tmp/x", "content": "x"},
         }
-        run_hook("pi", "gate", payload, env)
+        self.prime_gate("pg8")
         out = json.loads(run_hook("pi", "gate", payload, env).stdout)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
 
@@ -130,20 +131,20 @@ class PiGateTests(PiHarnessCase):
             "session_id": "pg3", "tool_name": "bash",
             "tool_input": {"command": "echo hi > /some/where/out.txt"},
         }
-        run_hook("pi", "gate", payload, env)
+        self.prime_gate("pg3")
         out = json.loads(run_hook("pi", "gate", payload, env).stdout)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
 
     def test_lowercase_bash_read_only_passes(self):
         env = self.pi_env(STEWARD_DELEGATION_GATE="hard")
         payload = {"session_id": "pg4", "tool_name": "bash", "tool_input": {"command": "ls -la"}}
-        run_hook("pi", "gate", payload, env)
+        self.prime_gate("pg4")
         self.assertEqual(run_hook("pi", "gate", payload, env).stdout, "")
 
     def test_gate_mode_file_read_from_pi_config_dir(self):
         self.write_dep("steward-delegation/gate", "off\n")
         env = self.pi_env(STEWARD_DELEGATION_GATE="hard")
-        run_hook("pi", "gate", self._write("pg6"), env)
+        self.prime_gate("pg6")
         self.assertEqual(run_hook("pi", "gate", self._write("pg6"), env).stdout, "")
 
     def test_agents_md_and_dot_pi_allowlisted_only_under_pi(self):
@@ -163,13 +164,13 @@ class PiGateTests(PiHarnessCase):
             "session_id": "pg7", "tool_name": "Write",
             "tool_input": {"file_path": "/some/where/f.txt", "content": "x"},
         }
-        run_hook("pi", "gate", payload, env)
+        self.prime_gate("pg7")
         out = json.loads(run_hook("pi", "gate", payload, env).stdout)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
 
     def test_delegated_resets_the_count(self):
         env = self.pi_env(STEWARD_DELEGATION_GATE="hard")
-        run_hook("pi", "gate", self._write("pg9"), env)
+        self.prime_gate("pg9")
         self.assertEqual(run_hook("pi", "delegated", {"session_id": "pg9"}, env).stdout, "")
         self.assertEqual(run_hook("pi", "gate", self._write("pg9"), env).stdout, "")
 

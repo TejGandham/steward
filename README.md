@@ -21,7 +21,7 @@ This repo is where the plugins are built. You install them from the Engen-Tech m
 
 - **plainlanguage**: the writing skill. The agent uses it to rewrite prose for you and PR bodies in plain words. It is built in the separate common-skills repository and installs from the marketplace as `plainlanguage@engen-tech`.
 - **[steward-prose-gate](plugins/steward-prose-gate/README.md)**: sends back replies, and denies PR commands, whose text reads like AI-generated writing.
-- **[steward-delegation](plugins/steward-delegation/README.md)**: the delegation edict, seven pinned subagent profiles chosen by how hard the task is, and a gate that denies a second direct edit in a row.
+- **[steward-delegation](plugins/steward-delegation/README.md)**: the delegation edict, seven pinned subagent profiles chosen by how hard the task is, and a gate that checks long runs of direct edits on the main thread.
 - **[steward-orchestration](plugins/steward-orchestration/README.md)**: primary and secondary session roles for initiatives that span several sessions. Claude Code only.
 
 Each plugin README says what it ships on each harness and how to configure it.

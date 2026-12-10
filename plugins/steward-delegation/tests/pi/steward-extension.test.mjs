@@ -62,7 +62,20 @@ function load({ tools = ["read", "bash", "edit", "write", "subagent"], active = 
 		for (const h of handlers[name] ?? []) result = await h(event, ctx);
 		return result;
 	};
-	return { handlers, fire, notices };
+	return { handlers, fire, notices, id };
+}
+
+// Sets a session's direct-edit counter as if `count` direct edits (default: the gate's limit
+// of 10) had just run, so the next counted edit is #count+1. The extension's session id is
+// `pi-<id>`, and the hook keeps one counter file per session under XDG_STATE_HOME.
+function prime(id, count = 10) {
+	const dir = join(tmp, "state", "steward-delegation");
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, `pi-${id}.json`), JSON.stringify({ count, last: Date.now() / 1000 }));
+}
+
+function hardGate() {
+	process.env.STEWARD_DELEGATION_GATE = "hard";
 }
 
 let callCounter = 0;
@@ -121,12 +134,14 @@ test("appends to a prompt another extension already replaced", async () => {
 	assert.equal(await fire("before_agent_start", promptEvent(result.systemPrompt)), undefined);
 });
 
-test("second direct write is blocked until a subagent launch", async () => {
-	const { fire } = load();
+test("hard mode: a direct write past the limit is blocked until a subagent launch", async () => {
+	hardGate();
+	const { fire, id } = load();
+	prime(id, 9);
 	assert.equal(await fire("tool_call", write()), undefined);
 	const blocked = await fire("tool_call", write());
 	assert.equal(blocked.block, true);
-	assert.match(blocked.reason, /direct edit #2/);
+	assert.match(blocked.reason, /direct edit #11/);
 	assert.match(blocked.reason, /steward\.coder(?![\w-])/);
 
 	// a management call is not a delegation
@@ -139,6 +154,7 @@ test("second direct write is blocked until a subagent launch", async () => {
 
 	await fire("tool_result", subagentResult({ agent: "steward.mechanic", task: "x" }));
 	assert.equal(await fire("tool_call", write()), undefined);
+	prime(id);
 	assert.equal((await fire("tool_call", write())).block, true);
 
 	// resuming a retained child counts
@@ -147,8 +163,9 @@ test("second direct write is blocked until a subagent launch", async () => {
 });
 
 test("without pi-subagents the delegation gate only reminds", async () => {
-	const { fire } = load({ tools: ["read", "bash", "edit", "write"] });
-	await fire("tool_call", write());
+	hardGate();
+	const { fire, id } = load({ tools: ["read", "bash", "edit", "write"] });
+	prime(id);
 	const second = write();
 	assert.equal(await fire("tool_call", second), undefined);
 	const result = await fire("tool_result", {
@@ -159,14 +176,15 @@ test("without pi-subagents the delegation gate only reminds", async () => {
 		content: [{ type: "text", text: "wrote it" }],
 		isError: false,
 	});
-	assert.match(result.content[1].text, /direct edit #2/);
+	assert.match(result.content[1].text, /direct edit #11/);
+	assert.doesNotMatch(result.content[1].text, /was not run/);
 	assert.match(result.content[1].text, /STEWARD WARNING: the pi-subagents extension is not loaded/);
 });
 
 const NOT_AVAILABLE_NOTE = /subagent tool is not available in this session/;
 
-async function secondWriteNote(fire) {
-	await fire("tool_call", write());
+async function pastLimitWriteNote(fire, id) {
+	prime(id);
 	const second = write();
 	assert.equal(await fire("tool_call", second), undefined);
 	const result = await fire("tool_result", {
@@ -181,9 +199,11 @@ async function secondWriteNote(fire) {
 }
 
 test("subagent registered but not active: the delegation gate only reminds", async () => {
-	const { fire } = load({ active: ["read", "bash", "edit", "write"] });
-	const note = await secondWriteNote(fire);
-	assert.match(note, /direct edit #2/);
+	hardGate();
+	const { fire, id } = load({ active: ["read", "bash", "edit", "write"] });
+	const note = await pastLimitWriteNote(fire, id);
+	assert.match(note, /direct edit #11/);
+	assert.doesNotMatch(note, /was not run/);
 	assert.match(note, NOT_AVAILABLE_NOTE);
 	assert.match(note, /"toolActivation": "eager"/);
 	assert.match(note, /\/reload/);
@@ -198,45 +218,49 @@ test("subagent registered but not active: no missing-extension warning in the ed
 	assert.doesNotMatch(event.systemPromptOptions.sections.steward, /STEWARD WARNING: the pi-subagents extension is not loaded/);
 });
 
-test("only the subagents_enable loader active: second write is blocked", async () => {
-	const { fire } = load({ active: ["read", "bash", "edit", "write", "subagents_enable"] });
-	await fire("tool_call", write());
+test("only the subagents_enable loader active: a write past the limit is blocked", async () => {
+	hardGate();
+	const { fire, id } = load({ active: ["read", "bash", "edit", "write", "subagents_enable"] });
+	prime(id);
 	assert.equal((await fire("tool_call", write())).block, true);
 });
 
-test("subagent active: second write is blocked", async () => {
-	const { fire } = load({ active: ["read", "write", "subagent"] });
-	await fire("tool_call", write());
+test("subagent active: a write past the limit is blocked", async () => {
+	hardGate();
+	const { fire, id } = load({ active: ["read", "write", "subagent"] });
+	prime(id);
 	assert.equal((await fire("tool_call", write())).block, true);
 });
 
 test("host without getActiveTools falls back to the registered tools", async () => {
+	hardGate();
 	const blocking = load({ active: null });
-	await blocking.fire("tool_call", write());
+	prime(blocking.id);
 	assert.equal((await blocking.fire("tool_call", write())).block, true);
 
 	const missing = load({ tools: ["read", "bash", "edit", "write"], active: null });
-	const note = await secondWriteNote(missing.fire);
+	const note = await pastLimitWriteNote(missing.fire, missing.id);
 	assert.match(note, /STEWARD WARNING: the pi-subagents extension is not loaded/);
 });
 
 test("getActiveTools throwing makes the delegation gate remind, not block", async () => {
-	const { fire } = load({
+	hardGate();
+	const { fire, id } = load({
 		active: () => {
 			throw new Error("boom");
 		},
 	});
-	const note = await secondWriteNote(fire);
-	assert.match(note, /direct edit #2/);
+	const note = await pastLimitWriteNote(fire, id);
+	assert.match(note, /direct edit #11/);
 	assert.match(note, NOT_AVAILABLE_NOTE);
 });
 
 test("soft mode adds the not-available note when no delegation tool is active", async () => {
 	mkdirSync(join(tmp, "config", "steward-delegation"));
 	writeFileSync(join(tmp, "config", "steward-delegation", "gate"), "soft\n");
-	const { fire } = load({ active: ["read", "bash", "edit", "write"] });
-	const note = await secondWriteNote(fire);
-	assert.match(note, /direct edit #2/);
+	const { fire, id } = load({ active: ["read", "bash", "edit", "write"] });
+	const note = await pastLimitWriteNote(fire, id);
+	assert.match(note, /direct edit #11/);
 	assert.match(note, NOT_AVAILABLE_NOTE);
 });
 
@@ -302,7 +326,9 @@ test("pi 1.2.0 triggerTurn run: the edict goes in the system prompt once, not al
 });
 
 test("read-only bash and allowlisted paths pass", async () => {
-	const { fire } = load();
+	hardGate();
+	const { fire, id } = load();
+	prime(id);
 	for (let i = 0; i < 3; i++) {
 		assert.equal(await fire("tool_call", call("bash", { command: "git status && ls -la" })), undefined);
 		assert.equal(await fire("tool_call", write("/tmp/scratch.txt")), undefined);
@@ -313,8 +339,8 @@ test("read-only bash and allowlisted paths pass", async () => {
 test("soft mode lets the edit run and appends the reminder to its result", async () => {
 	mkdirSync(join(tmp, "config", "steward-delegation"));
 	writeFileSync(join(tmp, "config", "steward-delegation", "gate"), "soft\n");
-	const { fire } = load();
-	await fire("tool_call", write());
+	const { fire, id } = load();
+	prime(id);
 	const second = write();
 	assert.equal(await fire("tool_call", second), undefined);
 	const result = await fire("tool_result", {
@@ -326,12 +352,14 @@ test("soft mode lets the edit run and appends the reminder to its result", async
 		isError: false,
 	});
 	assert.equal(result.content.length, 2);
-	assert.match(result.content[1].text, /direct edit #2/);
+	assert.match(result.content[1].text, /direct edit #11/);
 });
 
 test("fails open when python cannot start", async () => {
 	process.env.STEWARD_DELEGATION_PYTHON = join(tmp, "no-such-python");
-	const { fire, notices } = load();
+	hardGate();
+	const { fire, notices, id } = load();
+	prime(id);
 	await fire("session_start", { type: "session_start", reason: "startup" });
 	assert.match(notices[0].msg, /python3 was not found/);
 	const event = promptEvent();

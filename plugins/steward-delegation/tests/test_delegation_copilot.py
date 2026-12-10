@@ -239,19 +239,21 @@ class CopilotGateTests(CopilotHarnessCase):
     def _gate(self, payload, env):
         return run_hook("copilot", "gate", payload, env)
 
-    def _assert_second_denied(self, payload, env):
+    def _assert_eleventh_denied(self, payload, env):
+        # Nine edits already ran: #10 passes, #11 goes past the limit.
+        self.prime_gate(payload["session_id"], count=9)
         self.assertEqual(self._gate(payload, env).stdout, "")
         return _deny_reason(self._gate(payload, env))
 
-    def test_main_session_second_edit_denied_with_copilot_message(self):
+    def test_main_session_edit_past_the_limit_denied_with_copilot_message(self):
         env = self.co_env(STEWARD_DELEGATION_GATE="hard")
         self.start(env, "m1")
-        reason = self._assert_second_denied(self._edit("m1"), env)
+        reason = self._assert_eleventh_denied(self._edit("m1"), env)
         self.assertIsNotNone(reason)
         self.assertTrue(reason.startswith("steward delegation gate"))
         self.assertIn("task tool", reason)
         self.assertIn("steward-delegation:coder for code", reason)
-        self.assertIn("steward-delegation:mechanic for rote edits", reason)
+        self.assertIn("steward-delegation:mechanic for bulk rote edits", reason)
         self.assertNotIn("coder-opus-medium", reason)
         self.assertNotIn("steward:", reason)
         self.assertIn(os.path.join(self.config, "steward-delegation", "gate"), reason)
@@ -264,7 +266,7 @@ class CopilotGateTests(CopilotHarnessCase):
             "session_id": "m1c", "tool_name": "Write", "cwd": "/repo",
             "tool_input": {"path": "src/new.py", "file_text": "x"},
         }
-        self.assertIsNotNone(self._assert_second_denied(payload, env))
+        self.assertIsNotNone(self._assert_eleventh_denied(payload, env))
 
     def test_bash_write_counted(self):
         env = self.co_env(STEWARD_DELEGATION_GATE="hard")
@@ -273,7 +275,7 @@ class CopilotGateTests(CopilotHarnessCase):
             "session_id": "mb", "tool_name": "Bash", "cwd": "/repo",
             "tool_input": {"command": "python3 build.py > /repo/out.txt"},
         }
-        self.assertIsNotNone(self._assert_second_denied(payload, env))
+        self.assertIsNotNone(self._assert_eleventh_denied(payload, env))
 
     def test_unrecorded_session_never_denied(self):
         env = self.co_env(STEWARD_DELEGATION_GATE="hard")
@@ -285,6 +287,7 @@ class CopilotGateTests(CopilotHarnessCase):
 
     def test_no_session_start_never_denied(self):
         env = self.co_env(STEWARD_DELEGATION_GATE="hard")
+        self.prime_gate("never-started")
         for _ in range(3):
             self.assertEqual(self._gate(self._edit("never-started"), env).stdout, "")
 
@@ -292,10 +295,12 @@ class CopilotGateTests(CopilotHarnessCase):
         env = self.co_env(STEWARD_DELEGATION_GATE="hard")
         self.start(env, "m2")
         payload = self._edit("m2", "AGENTS.md")
+        self.prime_gate("m2")
         for _ in range(3):
             self.assertEqual(self._gate(payload, env).stdout, "")
         claude_env = self.make_env(STEWARD_DELEGATION_GATE="hard")
         claude_payload = dict(payload, session_id="c2", tool_input={"file_path": "/repo/AGENTS.md"})
+        self.prime_gate("c2", count=9)
         self.assertEqual(run_hook("claude", "gate", claude_payload, claude_env).stdout, "")
         self.assertIsNotNone(_deny_reason(run_hook("claude", "gate", claude_payload, claude_env)))
 
@@ -305,6 +310,7 @@ class CopilotGateTests(CopilotHarnessCase):
             "session_id": "c3", "tool_name": "Write",
             "tool_input": {"file_path": "/repo/src/a.py", "path": "/tmp/x", "content": "x"},
         }
+        self.prime_gate("c3", count=9)
         self.assertEqual(run_hook("claude", "gate", payload, claude_env).stdout, "")
         self.assertIsNotNone(_deny_reason(run_hook("claude", "gate", payload, claude_env)))
 
@@ -312,6 +318,7 @@ class CopilotGateTests(CopilotHarnessCase):
         env = self.co_env(STEWARD_DELEGATION_GATE="hard")
         self.start(env, "m3")
         patch = "*** Begin Patch\n*** Update File: AGENTS.md\n@@\n-a\n+b\n*** End Patch\n"
+        self.prime_gate("m3")
         for _ in range(3):
             self.assertEqual(self._gate(self._patch("m3", patch), env).stdout, "")
 
@@ -322,7 +329,7 @@ class CopilotGateTests(CopilotHarnessCase):
             "*** Begin Patch\n*** Update File: AGENTS.md\n@@\n-a\n+b\n"
             "*** Add File: src/x.py\n+x\n*** End Patch\n"
         )
-        self.assertIsNotNone(self._assert_second_denied(self._patch("m4", patch), env))
+        self.assertIsNotNone(self._assert_eleventh_denied(self._patch("m4", patch), env))
 
     def test_apply_patch_move_target_counted(self):
         env = self.co_env(STEWARD_DELEGATION_GATE="hard")
@@ -331,13 +338,13 @@ class CopilotGateTests(CopilotHarnessCase):
             "*** Begin Patch\n*** Update File: AGENTS.md\n*** Move to: src/y.py\n"
             "*** End Patch\n"
         )
-        self.assertIsNotNone(self._assert_second_denied(self._patch("m4b", patch), env))
+        self.assertIsNotNone(self._assert_eleventh_denied(self._patch("m4b", patch), env))
 
     def test_apply_patch_without_file_lines_counted(self):
         env = self.co_env(STEWARD_DELEGATION_GATE="hard")
         self.start(env, "m5")
         patch = "*** Begin Patch\n*** End Patch\n"
-        self.assertIsNotNone(self._assert_second_denied(self._patch("m5", patch), env))
+        self.assertIsNotNone(self._assert_eleventh_denied(self._patch("m5", patch), env))
 
     def test_patch_paths_parsed(self):
         patch = (
@@ -351,13 +358,14 @@ class CopilotGateTests(CopilotHarnessCase):
         # string tool_input is read as an empty dict, as before.
         claude_env = self.make_env(STEWARD_DELEGATION_GATE="hard")
         payload = {"session_id": "c-str", "tool_name": "Bash", "tool_input": "rm -rf x"}
+        self.prime_gate("c-str")
         for _ in range(3):
             self.assertEqual(run_hook("claude", "gate", payload, claude_env).stdout, "")
 
     def test_delegated_resets_counter(self):
         env = self.co_env(STEWARD_DELEGATION_GATE="hard")
         self.start(env, "m6")
-        self._gate(self._edit("m6"), env)
+        self.prime_gate("m6")
         run_hook("copilot", "delegated",
                  {"session_id": "m6", "tool_name": "Agent", "tool_input": {}}, env)
         self.assertEqual(self._gate(self._edit("m6"), env).stdout, "")
@@ -375,13 +383,14 @@ class CopilotGateTests(CopilotHarnessCase):
         self.write_dep("steward-delegation/gate", "off\n")
         env = self.co_env(STEWARD_DELEGATION_GATE="hard")
         self.start(env, "m7")
-        self._gate(self._edit("m7"), env)
+        self.prime_gate("m7")
         self.assertEqual(self._gate(self._edit("m7"), env).stdout, "")
 
-    def test_soft_mode_second_edit_returns_context(self):
+    def test_soft_mode_edit_past_the_limit_returns_context(self):
         env = self.co_env(STEWARD_DELEGATION_GATE="soft")
         self.start(env, "ms")
         payload = self._edit("ms")
+        self.prime_gate("ms", count=9)
         self.assertEqual(self._gate(payload, env).stdout, "")
         hso = json.loads(self._gate(payload, env).stdout)["hookSpecificOutput"]
         self.assertNotIn("permissionDecision", hso)
@@ -393,6 +402,7 @@ class CopilotGateTests(CopilotHarnessCase):
         self.start(env, "m-some")
         payload = self._edit("m-some")
         del payload["session_id"]
+        self.prime_gate("unknown")
         for _ in range(3):
             self.assertEqual(self._gate(payload, env).stdout, "")
 
@@ -404,7 +414,7 @@ class CopilotGateTests(CopilotHarnessCase):
         self.start(env, "chat-1")
         payload = self._edit("chat-1", "src/app.py")
         payload["cwd"] = os.path.join(copilot_home, "chats", "2026-10-09", "x")
-        self.assertIsNotNone(self._assert_second_denied(payload, env))
+        self.assertIsNotNone(self._assert_eleventh_denied(payload, env))
 
     def test_copilot_config_dir_narrow_entries(self):
         # Outside /tmp, which the allowlist exempts as a whole.

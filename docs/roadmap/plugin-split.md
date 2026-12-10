@@ -396,7 +396,7 @@ The operator's patterns file is personal config **(operator decided)**: it moves
 
 | Old | New | Plugin |
 |-|-|-|
-| `<config>/steward/gate` (`off\|soft\|hard`) | `<config>/steward-delegation/gate` (same values, default `hard`) | delegation |
+| `<config>/steward/gate` (`off\|soft\|hard`) | `<config>/steward-delegation/gate` (same values, default `soft`) | delegation |
 | env `STEWARD_GATE` | env `STEWARD_DELEGATION_GATE` | delegation |
 | `<config>/steward/allowlist` | `<config>/steward-delegation/allowlist` | delegation |
 | `~/.pi/agent/steward/model-plan.json` (`model_plan.py:1907`, `model_plan_apply.py:154`) | `~/.pi/agent/steward-delegation/model-plan.json` | delegation |
