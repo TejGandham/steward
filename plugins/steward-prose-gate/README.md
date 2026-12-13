@@ -40,7 +40,7 @@ codex plugin marketplace add Engen-Tech/plugin-marketplace
 codex plugin add steward-prose-gate@engen-tech
 ```
 
-In an interactive session, review and trust the two hooks once with `/hooks`. In `codex exec`, hooks of an untrusted plugin are skipped silently: no gate, no warning. For automation, run `codex exec --dangerously-bypass-hook-trust`. The Codex docs name that flag for vetted automation.
+In an interactive session, review and trust the two hooks with `/hooks`. Check `/hooks` again after each update of the plugin: Codex records trust against the hook's current hash and skips a hook that is back in review. In `codex exec`, hooks of an untrusted plugin are skipped silently: no gate, no warning. For automation, run `codex exec --dangerously-bypass-hook-trust`. The Codex docs name that flag for vetted automation.
 
 pi: the marketplace's root package holds the pi extension, so `pi install git:github.com/Engen-Tech/plugin-marketplace` installs it. The [steward README](https://github.com/TejGandham/steward#pi) shows how to load only the prose gate.
 

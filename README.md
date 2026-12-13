@@ -74,7 +74,7 @@ codex plugin add steward-prose-gate@engen-tech
 codex plugin add steward-delegation@engen-tech
 ```
 
-Codex does not run the hooks of a plugin you have not trusted. In an interactive session, review and trust each plugin's hooks once with `/hooks`. In `codex exec`, hooks of an untrusted plugin are skipped silently: no edict, no gate, no warning. For automation, run `codex exec --dangerously-bypass-hook-trust`. The Codex docs name that flag for vetted automation.
+Codex does not run the hooks of a plugin you have not trusted. In an interactive session, review and trust each plugin's hooks with `/hooks`, and again after each plugin update: Codex records trust against the hook's current hash and skips a hook that is back in review. In `codex exec`, hooks of an untrusted plugin are skipped silently: no edict, no gate, no warning. For automation, run `codex exec --dangerously-bypass-hook-trust`. The Codex docs name that flag for vetted automation.
 
 ### pi
 
