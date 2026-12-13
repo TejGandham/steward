@@ -30,6 +30,17 @@ PROFILES_PATH = CODEX_DIR / "skills" / "delegating" / "profiles.json"
 SKILL_PATH = CODEX_DIR / "skills" / "delegating" / "SKILL.md"
 ASTRA_ROLES = {"deep-reasoner", "top-reviewer"}
 
+# developers.openai.com/codex/subagents, read 2026-12-12.
+OPENAI_SUBAGENT_COST = (
+    "Because each subagent does its own model and tool work, subagent "
+    "workflows consume more tokens than comparable single-agent runs."
+)
+# developers.openai.com/codex/hooks, read 2026-12-12: "By default, Codex
+# limits each model-visible hook-output message to roughly 2,500 tokens",
+# and past that the model sees a head-and-tail preview. 8,000 bytes stays
+# under the limit at 3.2 bytes a token.
+CODEX_EDICT_MAX_BYTES = 8000
+
 
 def load_installer(path):
     spec = importlib.util.spec_from_file_location("install_agents", str(path))
@@ -204,6 +215,46 @@ class CodexAstraFallbackTests(unittest.TestCase):
         self.assertNotIn("gpt-6-astra", text)
         self.assertIn("steward-deep-reasoner", text)
         self.assertIn("steward-top-reviewer", text)
+
+
+class CodexEdictTextTests(unittest.TestCase):
+    def setUp(self):
+        self.text = SKILL_PATH.read_text(encoding="utf-8")
+        self.body = hook.strip_frontmatter(self.text).strip("\n")
+        self.rule = self.body.split("\n\n")[1]
+
+    def test_rule_delegates_when_it_pays(self):
+        self.assertTrue(self.rule.startswith(
+            "When this skill is loaded, delegate to a Steward role when it "
+            "pays, and do the work on the main thread when it does not."), self.rule)
+
+    def test_no_mandate_wording(self):
+        lowered = self.text.lower()
+        for phrase in ("every non-trivial task", "non-trivial work", "belong in a worker"):
+            with self.subTest(phrase=phrase):
+                self.assertNotIn(phrase, lowered)
+
+    def test_quotes_the_openai_cost_sentence_verbatim(self):
+        self.assertIn(OPENAI_SUBAGENT_COST, self.rule)
+
+    def test_still_requests_subagent_work(self):
+        # Local Codex delegates on a direct request or when skill
+        # instructions request it (developers.openai.com/codex/subagents),
+        # so the edict has to keep asking.
+        self.assertIn("This skill requests subagent work", self.rule)
+
+    def test_names_what_stays_on_the_main_thread_and_what_goes_to_a_worker(self):
+        self.assertIn("a handful of tool calls", self.body)
+        self.assertIn("Use one worker when one can do the job.", self.body)
+        self.assertIn("never to split one modest job", self.body)
+
+    def test_role_table_applies_once_the_rule_says_to_delegate(self):
+        preface = "This table picks the role once the test above says to delegate."
+        self.assertIn(preface, self.body)
+        self.assertLess(self.body.index(preface), self.body.index("|Role|Model|Effort|"))
+
+    def test_fits_the_codex_hook_output_limit(self):
+        self.assertLessEqual(len(self.body.encode("utf-8")), CODEX_EDICT_MAX_BYTES)
 
 
 if __name__ == "__main__":
