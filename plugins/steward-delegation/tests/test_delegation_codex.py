@@ -22,7 +22,7 @@ from helpers import PLUGIN_ROOT, StewardTestCase, load_hook_module, load_hooks_j
 hook = load_hook_module()
 
 SUPPORTED_EFFORTS = {"gpt-6.2-sol": {"low", "medium", "high", "xhigh", "max"},
-                     "gpt-6.2-astra": {"low", "medium", "high", "xhigh", "max"},
+                     "gpt-6.3-astra": {"low", "medium", "high", "xhigh", "max"},
                      "gpt-6-luna": {"none", "low", "medium", "high", "xhigh", "max"}}
 CODEX_DIR = PLUGIN_ROOT / "codex"
 INSTALLER_PATH = CODEX_DIR / "install_agents.py"
@@ -151,12 +151,12 @@ class CodexAgentInstallTests(StewardTestCase):
         profiles = json.loads(PROFILES_PATH.read_text())
         expected = {
             "coder": ("gpt-6.2-sol", "high"),
-            "deep-reasoner": ("gpt-6.2-astra", "xhigh"),
+            "deep-reasoner": ("gpt-6.3-astra", "xhigh"),
             "reviewer": ("gpt-6.2-sol", "medium"),
             "researcher": ("gpt-6.2-sol", "medium"),
             "writer": ("gpt-6.2-sol", "medium"),
             "mechanic": ("gpt-6-luna", "low"),
-            "top-reviewer": ("gpt-6.2-astra", "max"),
+            "top-reviewer": ("gpt-6.3-astra", "max"),
         }
         self.assertEqual({role: (p["model"], p["reasoning_effort"])
                           for role, p in profiles.items()}, expected)
@@ -195,7 +195,7 @@ class CodexAgentInstallTests(StewardTestCase):
 class CodexAstraFallbackTests(unittest.TestCase):
     def test_only_astra_roles_fall_back_to_sol_xhigh(self):
         profiles = json.loads(PROFILES_PATH.read_text())
-        astra = {role for role, p in profiles.items() if p["model"] == "gpt-6.2-astra"}
+        astra = {role for role, p in profiles.items() if p["model"] == "gpt-6.3-astra"}
         self.assertEqual(astra, ASTRA_ROLES)
         for role, profile in profiles.items():
             if role in ASTRA_ROLES:
@@ -209,10 +209,11 @@ class CodexAstraFallbackTests(unittest.TestCase):
         text = SKILL_PATH.read_text()
         self.assertIn("Operator decision, 2026-10-09", text)
         self.assertIn("fall back to `gpt-6.2-sol` at xhigh", text)
-        self.assertIn("deep-reasoner: gpt-6.2-astra is unavailable, so this runs on gpt-6.2-sol at xhigh.", text)
+        self.assertIn("deep-reasoner: gpt-6.3-astra is unavailable, so this runs on gpt-6.2-sol at xhigh.", text)
         self.assertIn("model: gpt-6.2-sol", text)
         self.assertNotIn("gpt-6.1-sol", text)
         self.assertNotIn("gpt-6-astra", text)
+        self.assertNotIn("gpt-6.2-astra", text)
         self.assertIn("steward-deep-reasoner", text)
         self.assertIn("steward-top-reviewer", text)
 
