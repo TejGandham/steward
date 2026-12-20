@@ -122,6 +122,26 @@ class IdTests(KaizenTestCase):
         self.commit()
         self.assert_next(10)
 
+    def test_an_id_in_history_that_git_holds_for_binary(self):
+        self.write(".gitattributes", "*.md binary\n*.txt -diff\n")
+        self.write(CLAUDE, SKILL.replace("bill.2", "bill.5"))
+        self.commit()
+        self.write(CLAUDE, SKILL)
+        self.commit()
+        self.assert_next(6)
+
+    def test_an_id_on_another_branch_when_this_one_has_no_commit(self):
+        self.write(CLAUDE, SKILL.replace("bill.2", "bill.6"))
+        self.commit()
+        self.git("checkout", "-q", "--orphan", "new")
+        self.write(CLAUDE, SKILL)
+        self.assert_next(7)
+
+    def test_a_retired_id_in_a_file_with_a_zero_byte(self):
+        self.write(CLAUDE, SKILL)
+        self.write("retired-rules.txt", b"bill.7 x\n\0\n")
+        self.assert_next(8)
+
     def test_an_id_of_a_branch_that_was_merged_away(self):
         self.write(CLAUDE, SKILL)
         self.commit()
@@ -266,6 +286,16 @@ class RefusalTests(KaizenTestCase):
             kaizen.write_all({one: b"new", two: b"new"}, old)
         self.assertEqual((self.read(CLAUDE), self.read(AGENTS)), tuple(old.values()))
         self.assertEqual([os.listdir(os.path.dirname(path)) for path in old], [["SKILL.md"]] * 2)
+
+        def failing_for_good(source, target):
+            if target == two or self.read(CLAUDE) == b"new":
+                raise PermissionError(target)
+            replace(source, target)
+
+        with mock.patch.object(kaizen.os, "replace", failing_for_good), self.assertRaises(kaizen.Unusable) as raised:
+            kaizen.write_all({one: b"new", two: b"new"}, old)
+        self.assertIn(one, str(raised.exception))
+        self.assertNotIn(two + ",", str(raised.exception))
 
     @unittest.skipIf(os.geteuid() == 0, "root can write everywhere")
     def test_all_copies_are_written_or_none(self):

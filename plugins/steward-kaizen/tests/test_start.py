@@ -63,10 +63,13 @@ class CommentTests(KaizenTestCase):
         self.write("a.ts", f"go({marker()});\n" * 5000)
         self.write("a.md", f"{runs} <!-- x -->\n" * 2)
         self.write("b.ts", "/* " * 100_000 + f"{marker()}\n")
+        quotes = '"' + '\\"' * 1200 + marker("a.1", "x") * 100
+        self.write("c.py", f"{quotes}\n" + "/*{#<!--" * 300 + marker("a.1", "x") * 100 + "\n")
+        self.commit(f"Quotes\n\n{quotes}\n{quotes}{marker('a.1', 'x') * 100}")
         began = time.monotonic()
         self.start()
         self.assertLess(time.monotonic() - began, 10)
-        self.assertEqual(self.left_out()["in a line over 5,000 characters"], "b.ts:1")
+        self.assertIn("b.ts:1, commit ", self.left_out()["in a line over 5,000 characters"])
 
     def test_reason_ends_with_the_comment(self):
         self.write("a.c", f"/* {marker(reason='first')} */ go();\n")
@@ -207,6 +210,43 @@ class OriginTests(KaizenTestCase):
 
     def origins(self):
         return re.findall(r"origin: (\S+(?: committed)?)", self.evidence()["bill.2"])
+
+    def test_one_marker_that_was_taken_out_and_came_back(self):
+        marked, plain = f"a = 1\n# {marker()}\n", "a = 1\n"
+        for text in (marked, plain):
+            self.write("a.py", text)
+            self.commit()
+        self.write("a.py", marked)
+        self.start()
+        self.assertEqual(self.origins(), ["not committed"])
+        third = self.commit()
+        self.start()
+        self.assertEqual(self.origins(), [third])
+
+    def test_a_reason_that_is_the_start_of_another(self):
+        longer = f"# {marker(reason='legacy client')}\n"
+        self.write("a.py", longer)
+        self.commit()
+        self.write("a.py", f"{longer}\n\n\n\n/* {marker(reason='legacy')} */\n")
+        second = self.commit()
+        self.start()
+        self.assertIn(f'reason: "legacy"\n    origin: {second} ', self.out)
+
+    def test_a_marker_that_came_and_went_very_often(self):
+        for number in range(101):
+            self.write("a.py", f"# {marker()}\n" * (number % 2 + 1))
+            self.git("add", "-A") if self.commits else self.commit()
+            self.git("commit", "-q", "--allow-empty", "-m", "Change")
+        self.start()
+        self.assertIn("origin: unknown (changed in over 100 commits)", self.evidence()["bill.2"])
+
+    def test_a_repo_that_ignores_all_its_files(self):
+        self.git("init", "-q")
+        self.write(".gitignore", "*\n")
+        self.write("a.py", f"# {marker()}\n")
+        self.start()
+        self.assertIn("listed by a walk", self.out)
+        self.assertEqual(self.origins(), ["not committed"])
 
     def test_the_same_marker_from_two_commits_in_one_file(self):
         one, two = f"a = 1\n# {marker()}\nb = 2\n", f"c = 3\n# {marker()}\nd = 4\n"
