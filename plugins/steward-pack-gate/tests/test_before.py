@@ -71,7 +71,7 @@ class OpenFileTests(GateTestCase):
         deep = "git push"
         for _ in range(1200):
             deep = "echo $(%s)" % deep
-        for command in ("eval 'git push\n\"'", "eval " * 700 + "git push", deep, "git push '"):
+        for command in ("eval 'git push\n\"'", "eval " * 1100 + "git push", deep, "git push '"):
             with self.subTest(command[:40]):
                 self.assertEqual(self.bash(self.r, command), "deny")
                 self.assertEqual(self.bash(self.r, command.replace("push", "pull")), "ok")
