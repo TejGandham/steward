@@ -5,7 +5,6 @@ the agent's commands write to.
 Stdlib only, python3.9+.
 """
 
-import functools
 import hashlib
 import json
 import os
@@ -21,6 +20,15 @@ SKIP_FOLDERS = {
     ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache",
 }
 DAY = 86400
+PACK_NAME_RE = re.compile(r"(?=.{1,64}\Z)[a-z0-9]+(-[a-z0-9]+)*-stack-pack\Z")
+# The files this plugin makes, by kind. It never reads or deletes any other.
+TEMP = r"\.tmp-\w+"
+OPEN_LIST = r"open-[0-9a-f]{12}\.txt"
+OWN_NAMES = {
+    "inbox": re.compile(r"(?:(?:ticket|record|pause|accept)-[0-9a-f]{12}\.json|%s|%s)\Z" % (OPEN_LIST, TEMP)),
+    "sessions": re.compile(r"(?:[\w.-]*--[0-9a-f]{16}\.json|%s|%s)\Z" % (OPEN_LIST, TEMP), re.A),
+    "settled": re.compile(r"(?:[0-9a-f]{64}\.json|%s)\Z" % TEMP),
+}
 # A file written this recently can change again without a new date.
 FRESH_NS = 2 * 10**9
 
@@ -61,21 +69,34 @@ def remove(path):
         return False
 
 
-def remove_older(folder, days, keep=()):
-    for name in _names(folder):
-        path = os.path.join(folder, name)
+def own_files(folder, kind):
+    """The regular files in a folder that this plugin made."""
+    found = []
+    try:
+        for name in sorted(os.listdir(folder)):
+            path = os.path.join(folder, name)
+            if OWN_NAMES[kind].match(name) and is_regular(path):
+                found.append(path)
+    except OSError:
+        pass
+    return found
+
+
+def is_regular(path):
+    """True for a file itself, not for a link to one."""
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except (OSError, ValueError):
+        return False
+
+
+def remove_older(paths, days):
+    for path in paths:
         try:
-            if name not in keep and time.time() - os.stat(path).st_mtime > days * DAY:
+            if time.time() - os.lstat(path).st_mtime > days * DAY:
                 os.remove(path)
         except OSError:
             pass
-
-
-def _names(folder):
-    try:
-        return sorted(os.listdir(folder))
-    except OSError:
-        return []
 
 
 # ---------------------------------------------------------------------------
@@ -134,8 +155,13 @@ def _is_text_list(value):
     return isinstance(value, list) and all(isinstance(v, str) and v.strip() for v in value)
 
 
+def _shown(value):
+    """Text from a gate file, made safe to repeat in a message."""
+    return json.dumps(value)[:60]
+
+
 def _unknown_key(data, known):
-    return next(('unknown key "%s"' % key for key in data if key not in known), None)
+    return next(("unknown key " + _shown(key) for key in data if key not in known), None)
 
 
 def _problem(data):
@@ -151,6 +177,9 @@ def _problem(data):
     if not isinstance(packs, dict) or not packs:
         return '"packs" must be an object that names at least one pack'
     for name, pack in packs.items():
+        if not PACK_NAME_RE.match(name):
+            return ("the pack name %s must be lowercase words joined by hyphens, end in -stack-pack and have at "
+                    "most 64 characters" % _shown(name))
         where = 'in pack "%s": ' % name
         if not isinstance(pack, dict):
             return where + 'it must be an object with a "files" list'
@@ -185,20 +214,27 @@ def load_gate(root):
     return Gate(root, data)
 
 
+_roots = {}  # folder: the nearest folder at or above it that has a gate file
+
+
 def find_root(path):
     """The nearest folder at or above `path` that has a gate file."""
     try:
-        return _nearest(os.path.realpath(path))
-    except (OSError, ValueError):
+        folder = os.path.realpath(path)
+    except (OSError, ValueError, RecursionError):
         return None
-
-
-@functools.lru_cache(maxsize=None)
-def _nearest(folder):
-    if os.path.isfile(os.path.join(folder, GATE_FILE)):
-        return folder
-    parent = os.path.dirname(folder)
-    return None if parent == folder else _nearest(parent)
+    passed = []
+    while folder not in _roots:
+        passed.append(folder)
+        parent = os.path.dirname(folder)
+        if os.path.isfile(os.path.join(folder, GATE_FILE)):
+            _roots[folder] = folder
+        elif parent == folder:
+            _roots[folder] = None
+        else:
+            folder = parent
+    _roots.update(dict.fromkeys(passed, _roots[folder]))
+    return _roots[folder]
 
 
 # ---------------------------------------------------------------------------
@@ -349,10 +385,11 @@ class Store:
     def roots(self, session_id):
         """Every gated folder this session has touched."""
         prefix, found = self._prefix(session_id), []
-        for name in _names(self.sessions):
+        for path in own_files(self.sessions, "sessions"):
+            name = os.path.basename(path)
             if name.startswith(prefix) and re.match(r"[0-9a-f]{16}\.json\Z", name[len(prefix):]):
                 try:
-                    with open(os.path.join(self.sessions, name), encoding="utf-8") as f:
+                    with open(path, encoding="utf-8") as f:
                         root = json.loads(f.readline())
                 except (OSError, ValueError):
                     continue
@@ -404,11 +441,12 @@ class Store:
 
     def empty_inbox(self, root):
         """Move reviewed and accepted versions out of the inbox."""
-        inbox = os.path.join(root, INBOX)
-        for name in _names(inbox):
-            if not name.startswith(("record-", "accept-")):
+        if inbox_problem(root):
+            return
+        own = own_files(os.path.join(root, INBOX), "inbox")
+        for path in own:
+            if not os.path.basename(path).startswith(("record-", "accept-")):
                 continue
-            path = os.path.join(inbox, name)
             data = read_json(path)
             files = data.get("files")
             if isinstance(data.get("pack"), str) and isinstance(files, dict):
@@ -418,11 +456,11 @@ class Store:
                         entry.update(sha256=sha, file=os.path.join(root, file))
                         write_text(self._settled_path(data["pack"], sha), json.dumps(entry) + "\n")
             remove(path)
-        remove_older(inbox, 1, keep=(".gitignore",))
+        remove_older(own, 1)
 
     def clean(self):
-        remove_older(self.settled, 90)
-        remove_older(self.sessions, 30)
+        remove_older(own_files(self.settled, "settled"), 90)
+        remove_older(own_files(self.sessions, "sessions"), 30)
 
 
 # ---------------------------------------------------------------------------
@@ -440,10 +478,32 @@ def read_json(path):
     return data if isinstance(data, dict) else {}
 
 
+class UnsafeInbox(OSError):
+    pass
+
+
+def inbox_problem(root):
+    """Why the inbox must not be used, or None. A link in its place could
+    lead to files that have nothing to do with the gate."""
+    for name in (os.path.dirname(INBOX), INBOX):
+        path = os.path.join(root, name)
+        try:
+            if not stat.S_ISDIR(os.lstat(path).st_mode):
+                return "%s must be a real folder, not a link or a file" % path
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            return "%s cannot be used: %s" % (path, error.strerror)
+    return None
+
+
 def put_in_inbox(root, name, text):
+    problem = inbox_problem(root)
+    if problem:
+        raise UnsafeInbox(problem)
     inbox = os.path.join(root, INBOX)
     ignore = os.path.join(inbox, ".gitignore")
-    if not os.path.exists(ignore):
+    if not os.path.lexists(ignore):
         write_text(ignore, "*\n")
     path = os.path.join(inbox, name)
     write_text(path, text)
@@ -452,10 +512,9 @@ def put_in_inbox(root, name, text):
 
 def take_pauses(root):
     """The reasons of every pause in the inbox, which are used up by this."""
-    inbox, reasons = os.path.join(root, INBOX), []
-    for name in _names(inbox):
-        if name.startswith("pause-"):
-            path = os.path.join(inbox, name)
+    reasons = []
+    for path in [] if inbox_problem(root) else own_files(os.path.join(root, INBOX), "inbox"):
+        if os.path.basename(path).startswith("pause-"):
             reason = read_json(path).get("reason")
             if remove(path) and isinstance(reason, str):
                 reasons.append(reason)

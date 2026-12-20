@@ -214,12 +214,16 @@ def pre_tool(call):
     text = tool_input.get("command") if call.payload.get("tool_name") == "Bash" else None
     text = text if isinstance(text, str) else ""
 
-    # A folder is fingerprinted before the first call that names it runs.
-    named = list(dict.fromkeys(filter(None, map(files.find_root, named_paths(call, tool_input, text)))))
-    for root in named:
-        if not STORE.is_known(call.session_id, root):
-            STORE.load(call.session_id, root)
-        STORE.empty_inbox(root)
+    # A folder is fingerprinted before the first call that names it runs. One
+    # that fails here must not keep the others from being checked below.
+    named = map(files.find_root, named_paths(call, tool_input, text))
+    for root in dict.fromkeys(filter(None, named)):
+        try:
+            if not STORE.is_known(call.session_id, root):
+                STORE.load(call.session_id, root)
+            STORE.empty_inbox(root)
+        except (OSError, ValueError):
+            continue
     if not text:
         return None
 
@@ -253,8 +257,8 @@ def named_paths(call, tool_input, text):
     if text:
         try:
             folders, paths = shell.folders_and_paths(shell.parse(text), call.cwd)
-        except shell.Unfinished:
-            pass
+        except (OSError, ValueError, RecursionError):
+            pass  # go on with the folder the session runs in
     for key in ("file_path", "notebook_path"):
         if isinstance(tool_input.get(key), str):
             paths.append(shell.resolve(call.cwd, tool_input[key]))
@@ -499,10 +503,17 @@ def cmd_review(arguments):
 def cmd_record(arguments):
     if len(arguments) != 1:
         raise Refused("usage: record <ticket file>, with the verdicts as JSON on standard input")
-    ticket = os.path.realpath(arguments[0])
+    ticket = os.path.abspath(arguments[0])
     inbox, name = os.path.split(ticket)
-    root = inbox[:-len(files.INBOX) - 1]
-    data = files.read_json(ticket) if name.startswith("ticket-") and inbox.endswith(os.sep + files.INBOX) else {}
+    data = {}
+    if inbox.endswith(os.sep + files.INBOX) and name.startswith("ticket-"):
+        root = os.path.realpath(inbox[:-len(files.INBOX) - 1])
+        problem = files.inbox_problem(root)
+        if problem:
+            raise Refused(problem)
+        ticket = os.path.join(root, files.INBOX, name)
+        if files.OWN_NAMES["inbox"].match(name) and files.is_regular(ticket):
+            data = files.read_json(ticket)
     if not data:
         raise Refused("%s is not a ticket, or it is used or expired; run `review` again" % quote(arguments[0]))
     try:
@@ -577,7 +588,7 @@ COMMANDS = {"review": cmd_review, "record": cmd_record, "pause": cmd_pause, "acc
 def run_command(name, arguments):
     try:
         text, stream, code = COMMANDS[name](arguments), sys.stdout, 0
-    except (Refused, files.InvalidGate) as error:
+    except (Refused, files.InvalidGate, files.UnsafeInbox) as error:
         text, stream, code = "%s: %s" % (NAME, error), sys.stderr, 1
     except Exception as error:
         text, stream, code = "%s: %s failed: %s" % (NAME, name, error), sys.stderr, 1

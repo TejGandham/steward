@@ -1,7 +1,9 @@
 """What happens when the main agent ends a turn."""
 
+import hashlib
 import json
 import os
+import shutil
 import unittest
 
 from helpers import PACK, GateTestCase
@@ -481,10 +483,68 @@ class HousekeepingTests(GateTestCase):
         r = self.started()
         self.write(r, "app.py", "a = 2\n")
         for i, text in enumerate(("{", "[]", '{"pack": 1, "files": 2}', '{"pack": "p", "files": {"a": 1}}')):
-            self.write(r, ".steward/inbox/record-%d.json" % i, text)
-        self.write(r, ".steward/inbox/pause-1.json", "[]")
+            self.write(r, ".steward/inbox/record-%012d.json" % i, text)
+        self.write(r, ".steward/inbox/pause-000000000001.json", "[]")
         self.assertEqual(self.stop(r), "block")
         self.assertFalse([n for n in os.listdir(r + "/.steward/inbox") if n.startswith(("record", "pause"))])
+
+    def old(self, folder, name, text="precious"):
+        path = self.write(folder, name, text)
+        self.age(path, 400)
+        return path
+
+    def test_foreign_files_survive(self):
+        r = self.started()
+        inbox, sessions, settled = r + "/.steward/inbox", self.state + "/sessions", self.state + "/settled"
+        kept = [self.old(inbox, n) for n in ("notes.txt", "ticket-mine.json", "record-x.json", "open-list.txt")]
+        kept += [self.old(sessions, "notes.json"), self.old(settled, "notes.json")]
+        gone = [self.old(inbox, n) for n in ("ticket-0123456789ab.json", "open-0123456789ab.txt", ".tmp-abcd_123")]
+        gone += [self.old(sessions, ".tmp-abcd_123"), self.old(settled, "a" * 64 + ".json")]
+        self.stop(r)
+        self.hook(r, "session-start", session="s2")
+        self.assertEqual([p for p in kept if not os.path.exists(p)], [])
+        self.assertEqual([p for p in gone if os.path.exists(p)], [])
+
+    def test_links_and_folders_inside_the_inbox_are_left_alone(self):
+        r = self.started()
+        self.write(r, "app.py", "a = 2\n")
+        accepted = json.dumps({"pack": PACK, "files": {"app.py": hashlib.sha256(b"a = 2\n").hexdigest()}})
+        target = self.old(self.tmp, "elsewhere/record.json", accepted)
+        os.makedirs(r + "/.steward/inbox/ticket-0123456789ab.json")
+        for name in ("record-0123456789ab.json", "ticket-ba9876543210.json", "pause-0123456789ab.json"):
+            os.symlink(target, r + "/.steward/inbox/" + name)
+        self.assertEqual(self.stop(r), "block")
+        self.assertEqual(len(os.listdir(r + "/.steward/inbox")), 4)
+        with open(target, encoding="utf-8") as f:
+            self.assertEqual(f.read(), accepted)
+
+    def check_linked(self, link, inbox):
+        """`link` in the repo leads to a folder elsewhere that holds `inbox`."""
+        r = self.repo()
+        elsewhere = self.tmp + "/elsewhere"
+        shutil.move(r + "/.steward", elsewhere) if link == ".steward" else os.makedirs(elsewhere)
+        os.symlink(elsewhere, os.path.join(r, link))
+        names = ("ticket-0123456789ab.json", "record-0123456789ab.json", "pause-0123456789ab.json",
+                 "accept-0123456789ab.json", "open-0123456789ab.txt", ".tmp-abcd_123")
+        kept = [self.old(elsewhere + inbox, name, '{"reason": "x"}') for name in names]
+        self.hook(r, "session-start")
+        for i in range(25):
+            self.write(r, "f%d.py" % i, str(i))
+        self.assertEqual(self.bash(r, "ls"), "ok")
+        self.assertEqual(self.stop(r), "block")
+        for args in (("review", PACK, self.skill, "f1.py"), ("accept", PACK, "why", "f1.py"), ("pause", "why"),
+                     ("record", ".steward/inbox/ticket-0123456789ab.json")):
+            done = self.cli(r, *args, stdin="{}")
+            self.assertEqual((done.returncode, done.out), (1, ""), args)
+            self.assertIn("real folder", done.err)
+        self.assertEqual([p for p in kept if not os.path.exists(p)], [])
+        self.assertEqual(sorted(os.listdir(elsewhere + inbox)), sorted(names))
+
+    def test_linked_steward_folder(self):
+        self.check_linked(".steward", "/inbox")
+
+    def test_linked_inbox(self):
+        self.check_linked(".steward/inbox", "")
 
     def test_state_is_json_with_the_folder_first(self):
         r = self.started()

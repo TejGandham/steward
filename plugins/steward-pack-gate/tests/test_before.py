@@ -14,6 +14,13 @@ OPEN_DENIED = [
     "(cd x && git push)", "{ git push; }", "2>&1 git push", ">log git push", "git \\\n  push",
     "git 'push'", '"git" push', "git push 2>&1 | tail -3", "git push # now",
     "cat <<'E' > b.md\ntext\nE\ngit push",
+    'out="$(git push 2>&1)"', "out=$(git push)", 'echo "done: `git push`"', "echo `git push`",
+    'echo "$(cd x && echo "$(git push)")"', "cat <<E\n$(git push)\nE", "echo $( (git push) )",
+    "timeout 60 git push", "timeout -k 5 60 git push", "timeout --signal=KILL 60 bash ./deploy.sh",
+    "nice -n 5 git push", "nice git push", "nohup git push &", "command git push", "exec git push",
+    "stdbuf -oL git push", "stdbuf -o L git push", "setsid git push", "xargs git push < args",
+    "xargs -n 1 git push", "eval git push", "eval 'git push'", 'eval "cd x && git push"',
+    "sudo timeout 60 env A=1 git push",
 ]
 NOT_THE_COMMAND = [
     "git pushx", "git status", "echo git push", "git commit -m 'then git push'",
@@ -21,12 +28,16 @@ NOT_THE_COMMAND = [
     'cat <<"A B" > b.md\ngit push\nA B', "ls # ./deploy.sh", "ls # it's\necho ok", "echo a\\;git push",
     "cat deploy.sh", "git log --grep push", "echo $((1<<2))", "cat <<<x", "echo $'it\\'s git push'",
     "cp deploy.sh x", "git stash push", "echo a#b",
+    "echo 'git push'", 'grep "git push" notes.md', "echo '$(git push)'", "echo '`git push`'",
+    "cat <<'E'\n$(git push)\nE", 'echo "\\$(git push)"', 'echo "\\`git push\\`"', 'echo "$((1+2)) git push"',
+    "timeout 60 git status", "eval 'echo git push'",
 ]
 COMBINED = [
     "make && ./deploy.sh", "git commit -m 'a b' && git push", "echo a\ngit push", "echo a; git push",
     "echo a & git push", "true || git push", "echo y | git push", "git push && git push",
     "cat <<E > app.py\nx\nE\ngit push", "for x in a; do git push; done", "echo $((1<<2)); git push",
-    "cd x && make && git push", "echo a 2>&1 && git push", "echo $(git push)", "A=1; git push",
+    "cd x && make && git push", "echo a 2>&1 && git push", "A=1; git push", 'make && echo "$(git push)"',
+    'out="$(make && git push)"', "x=$(make); git push", "echo y | xargs git push", "eval 'make; git push'",
 ]
 
 
@@ -91,12 +102,40 @@ class OpenFileTests(GateTestCase):
         self.assertEqual(self.bash(self.r, "git push"), "ok")
 
 
+class UnusualPathTests(GateTestCase):
+    """A path that cannot be followed never skips the check."""
+
+    def test_still_denied(self):
+        r = self.started()
+        self.write(r, "app.py", "a = 2\n")
+        for name, path in (("deep", "/".join(["a"] * 1500)), ("deep absolute", "/a" * 1500), ("nul", "x/\0y"),
+                           ("nul word", "\0"), ("nul home", "~\0/x"), ("long", "x/" + "y" * 100000)):
+            for command in ("git push " + path, "git push > " + path, "cd " + path + " && git push"):
+                with self.subTest(name, command=command[:20]):
+                    self.assertEqual(self.bash(r, command), "deny")
+
+    def test_nested_too_deeply(self):
+        r = self.started()
+        self.write(r, "app.py", "a = 2\n")
+        self.assertEqual(self.bash(r, "git push " + "$(" * 3000 + ")" * 3000), "deny")
+
+    def test_a_named_folder_that_cannot_be_stored(self):
+        r, other = self.started(), self.repo("other")
+        self.write(r, "app.py", "a = 2\n")
+        os.chmod(self.state + "/sessions", 0o500)
+        self.addCleanup(os.chmod, self.state + "/sessions", 0o700)
+        self.assertEqual(self.bash(r, "git push " + other), "deny")
+
+
 class NothingOpenTests(GateTestCase):
     def test_alone_or_combined(self):
         r = self.started()
         self.write(r, "app.py", "a = 2\n")
         self.ok(self.review(r, "app.py"))
-        for command in ("git push", "cd x && git push", "git push && echo done"):
+        for command in ("git push", "cd x && git push", "git push && echo done",
+                        'out="$(git push 2>&1)"', "timeout 60 git push", "eval 'git push'",
+                        'git push origin "$(git branch --show-current)"', 'cd "$(git rev-parse --show-toplevel)" && git push',
+                        "git push -o \"$(cat <<'E'\nit's a \"note\" (1)\nE\n)\""):
             with self.subTest(command):
                 self.assertEqual(self.bash(r, command), "ok")
         for command in COMBINED:

@@ -10,9 +10,11 @@ import shlex
 from collections import namedtuple
 
 # words: the command and its arguments. targets: files named by redirects.
-Command = namedtuple("Command", "words targets")
+# inner: the commands inside its `$(...)` and backticks.
+Command = namedtuple("Command", "words targets inner")
 
 _ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*\+?=")
+_REDIRECT_RE = re.compile(r"<<<|<<-?|&>>?|[<>][>&|]?")
 _KEYWORDS = {"if", "then", "else", "elif", "while", "until", "do", "!", "{"}
 # Commands that only run another command, with their options that take a value.
 _WRAPPERS = {
@@ -24,98 +26,118 @@ _WRAPPERS = {
     "command": set(),
     "exec": {"-a"},
     "nohup": set(),
+    "setsid": set(),
+    "nice": {"-n", "--adjustment"},
+    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
+    "timeout": {"-k", "-s", "--kill-after", "--signal"},
+    "xargs": {"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"},
 }
 _GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 
 
 class Unfinished(ValueError):
-    """A quote is never closed."""
+    """A quote or a substitution is never closed, or they nest too deeply."""
 
 
 def parse(text):
-    """The commands in a shell call, in order. Here-document bodies and
-    comments are left out."""
-    commands, words, targets, heredocs = [], [], [], []
+    """The commands in a shell call, in order. Comments, single quotes and
+    quoted here-documents are plain text; `$(...)` and backticks are read
+    everywhere else, as a shell does."""
+    try:
+        return _parse(text, 0, None)[0]
+    except RecursionError:
+        raise Unfinished
+
+
+def _parse(text, i, closer):
+    """The commands up to `closer` (")", "`" or None for the end of the text),
+    and the position after it."""
+    commands, words, targets, inner, heredocs = [], [], [], [], []
     word = None       # the word being read, or None between words
     expecting = None  # what the next word is: a redirect "target" or a "heredoc" end
-    i, size = 0, len(text)
+    quoted = False    # whether a part of the word is quoted
+    depth, size = 0, len(text)
 
     def end_word():
-        nonlocal word, expecting
-        if word is None:
-            return
-        if expecting is None:
-            words.append(word)
-        elif expecting == "target":
-            targets.append(word)
-        else:
-            heredocs.append((word, expecting == "heredoc-tabs"))
-        word = expecting = None
+        nonlocal word, expecting, quoted
+        if word is not None:
+            if expecting is None:
+                words.append(word)
+            elif expecting == "target":
+                targets.append(word)
+            else:
+                heredocs.append((word, expecting == "heredoc-tabs", quoted, inner))
+            word = expecting = None
+        quoted = False
 
     def end_command():
-        nonlocal words, targets, expecting
+        nonlocal words, targets, inner, expecting
         end_word()
         expecting = None
         if words or targets:
-            commands.append(Command(words, targets))
-            words, targets = [], []
+            commands.append(Command(words, targets, inner))
+            words, targets, inner = [], [], []
 
     while i < size:
         c = text[i]
+        if c == closer and not depth:
+            end_command()
+            return commands, i + 1
         if text.startswith("\\\n", i):
             i += 2
         elif c == "\\":
-            word = (word or "") + text[i + 1:i + 2]
+            word, quoted = (word or "") + text[i + 1:i + 2], True
             i += 2
         elif c == "'":
             end = text.find("'", i + 1)
             if end < 0:
                 raise Unfinished
-            word = (word or "") + text[i + 1:end]
+            word, quoted = (word or "") + text[i + 1:end], True
             i = end + 1
-        elif c == '"' or text.startswith("$'", i):
-            quote = "'" if c == "$" else '"'
-            i += 2 if c == "$" else 1
-            part = ""
-            while i < size and text[i] != quote:
-                if text[i] == "\\":
-                    i += 1
-                    part += "" if text[i:i + 1] == "\n" else text[i:i + 1]
-                else:
-                    part += text[i]
-                i += 1
-            if i >= size:
+        elif c == '"':
+            part, found, i = _expanded(text, i + 1, '"')
+            word, quoted = (word or "") + part, True
+            inner += found
+        elif text.startswith("$'", i):
+            match = re.compile(r"\$'((?:[^'\\]|\\.)*)'", re.S).match(text, i)
+            if not match:
                 raise Unfinished
-            word = (word or "") + part
-            i += 1
-        elif text.startswith("$((", i) or (word is None and text.startswith("((", i)):
-            end = _end_of_arithmetic(text, i)
-            if end is None:
-                word = (word or "") + c
+            word, quoted = (word or "") + re.sub(r"\\(.)", r"\1", match.group(1), flags=re.S), True
+            i = match.end()
+        elif c in "$`" or (word is None and text.startswith("((", i)):
+            end = _end_of_arithmetic(text, i) if c != "`" else None
+            if end is None and c == "(":
+                depth += 1
+                end_command()
                 i += 1
-                if c == "(":
-                    word = None
-                    end_command()
-            else:
-                word = (word or "") + text[i:end]
-                i = end
+                continue
+            found, end = ([], end) if end else _substitution(text, i)
+            word = (word or "") + text[i:end]
+            inner += found
+            i = end
         elif c == "#" and word is None:
             end = text.find("\n", i)
             i = size if end < 0 else end
         elif c == "\n":
             end_command()
             i += 1
-            for end_line, tabs in heredocs:
-                i = _skip_heredoc(text, i, end_line, tabs)
+            for end_line, tabs, plain, owner in heredocs:
+                body, i = _heredoc(text, i, end_line, tabs)
+                if not plain:
+                    try:
+                        owner += _expanded(body, 0, None)[1]
+                    except Unfinished:
+                        pass
             heredocs = []
         elif c in "<>" or text.startswith("&>", i):
             if word is not None and word.isdigit():
                 word = None  # a file descriptor number
             end_word()
-            match = re.compile(r"<<<|<<-?|&>>?|[<>][>&|]?").match(text, i)
+            match = _REDIRECT_RE.match(text, i)
             expecting = {"<<": "heredoc", "<<-": "heredoc-tabs"}.get(match.group(0), "target")
             i = match.end()
-        elif c in ";&|()`":
+        elif c in ";&|()":
+            depth += {"(": 1, ")": -1}.get(c, 0) if depth or c == "(" else 0
             end_command()
             i += 1
         elif c.isspace():
@@ -124,12 +146,49 @@ def parse(text):
         else:
             word = (word or "") + c
             i += 1
+    if closer:
+        raise Unfinished
     end_command()
-    return commands
+    return commands, i
+
+
+def _substitution(text, i):
+    """The commands in the `$(...)` or backticks at `i`, and where it ends.
+    Any other `$` is one plain character."""
+    if text[i] == "`":
+        return _parse(text, i + 1, "`")
+    return _parse(text, i + 2, ")") if text.startswith("$(", i) else ([], i + 1)
+
+
+def _expanded(text, i, closer):
+    """Text in which only `$`, backticks and backslashes are special: its
+    plain form, the commands inside it, and the position after `closer`."""
+    part, inner = "", []
+    while i < len(text):
+        c = text[i]
+        if c == closer:
+            return part, inner, i + 1
+        if c == "\\":
+            part += "" if text[i + 1:i + 2] == "\n" else text[i + 1:i + 2]
+            i += 2
+        elif c in "$`":
+            end = _end_of_arithmetic(text, i) if c == "$" else None
+            found, end = ([], end) if end else _substitution(text, i)
+            part += text[i:end]
+            inner += found
+            i = end
+        else:
+            part += c
+            i += 1
+    if closer:
+        raise Unfinished
+    return part, inner, i
 
 
 def _end_of_arithmetic(text, start):
     """Where `$((...))` or `((...))` ends, or None when it is not one."""
+    if not text.startswith(("$((", "(("), start):
+        return None
     depth = 0
     for i in range(text.index("(", start), len(text)):
         if text[i] == "(":
@@ -141,15 +200,18 @@ def _end_of_arithmetic(text, start):
     return None
 
 
-def _skip_heredoc(text, i, end_line, tabs):
+def _heredoc(text, i, end_line, tabs):
+    """The body of a here-document that starts at `i`, and where it ends."""
+    start = i
     while i < len(text):
+        line_start = i
         end = text.find("\n", i)
         end = len(text) if end < 0 else end
         line = text[i:end]
-        i = end + 1
+        i = min(end + 1, len(text))
         if (line.lstrip("\t") if tabs else line) == end_line:
-            break
-    return min(i, len(text))
+            return text[start:line_start], i
+    return text[start:], i
 
 
 def _bare(words):
@@ -160,7 +222,10 @@ def _bare(words):
         if words[i] in _KEYWORDS or _ASSIGNMENT_RE.match(words[i]):
             i += 1
         elif options is not None:
+            name = os.path.basename(words[i])
             i = _skip_options(words, i + 1, options)
+            if name == "timeout":
+                i += 1  # the duration
         else:
             break
     words = words[i:]
@@ -183,24 +248,50 @@ def _cd_folder(words):
     return next((w for w in words[1:] if not w.startswith("-")), "")
 
 
+def _inner(command):
+    """The commands that run inside a command: its substitutions, and the
+    text that it gives to `eval`."""
+    words = _bare(command.words)
+    if words[:1] != ["eval"]:
+        return command.inner
+    try:
+        return command.inner + parse(" ".join(words[1:]))
+    except Unfinished:
+        return command.inner
+
+
 def resolve(folder, path):
-    return os.path.join(folder, os.path.expanduser(path))
+    try:
+        path = os.path.expanduser(path)
+    except ValueError:  # a NUL in a user name
+        pass
+    return os.path.join(folder, path)
+
+
+def _exists(path):
+    try:
+        return os.path.lexists(path)
+    except ValueError:
+        return False
 
 
 def folders_and_paths(commands, cwd):
     """Every folder the call moves to, and every path it may name."""
     folders, paths, here = [cwd], [], cwd
-    for words, targets in commands:
-        target = _cd_folder(_bare(words))
+    for command in commands:
+        inner_folders, inner_paths = folders_and_paths(_inner(command), here)
+        folders += inner_folders
+        paths += inner_paths
+        target = _cd_folder(_bare(command.words))
         if target:
             here = resolve(here, target)
             folders.append(here)
-        for word in words + targets:
+        for word in command.words + command.targets:
             for part in {word, word.partition("=")[2]}:
                 for folder in {cwd, here}:
                     path = resolve(folder, part)
                     # A plain word is a path only when there is such a file.
-                    if part and ("/" in part or part.startswith(("~", "..")) or os.path.lexists(path)):
+                    if part and ("/" in part or part.startswith(("~", "..")) or _exists(path)):
                         paths.append(path)
     return folders, paths
 
@@ -220,13 +311,20 @@ def find_before(text, names, root, cwd):
             wanted.append(_bare(shlex.split(name)) or name.split())
         except ValueError:
             wanted.append(name.split())
-    found, only_cd, here = None, True, cwd
-    for words, _ in commands:
-        words = _bare(words)
-        if any(_is_command(words, name, root, here) for name in wanted):
-            if not only_cd:
-                return "combined"
-            found = "alone"
+    return _find(commands, wanted, root, cwd, True)
+
+
+def _find(commands, wanted, root, here, only_cd):
+    found = None
+    for command in commands:
+        words = _bare(command.words)
+        hit = any(_is_command(words, name, root, here) for name in wanted)
+        hit = ("alone" if only_cd else "combined") if hit else None
+        # A command's own substitutions do not count as run before it.
+        for result in (hit, _find(_inner(command), wanted, root, here, only_cd)):
+            if result == "combined":
+                return result
+            found = found or result
         target = _cd_folder(words)
         only_cd = only_cd and target is not None
         here = resolve(here, target) if target else here
@@ -241,4 +339,7 @@ def _is_command(words, name, root, here):
         return os.path.basename(word) == wanted
     if os.path.normpath(word) == os.path.normpath(wanted):
         return True
-    return "/" in word and os.path.realpath(resolve(here, word)) == os.path.realpath(resolve(root, wanted))
+    try:
+        return "/" in word and os.path.realpath(resolve(here, word)) == os.path.realpath(resolve(root, wanted))
+    except (OSError, ValueError):
+        return False
