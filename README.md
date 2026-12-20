@@ -1,6 +1,6 @@
 # steward
 
-Steward is a set of plugins for coding agents. They make the main agent hand work to subagents, keep its writing plain, and run primary and secondary sessions for work that spans several repos. They run on Claude Code, GitHub Copilot, Codex and pi, except orchestration, which is Claude Code only.
+Steward is a set of plugins for coding agents. They make the main agent hand work to subagents, keep its writing plain, give it rules for good code, and run primary and secondary sessions for work that spans several repos. They run on Claude Code, GitHub Copilot, Codex and pi, except orchestration, which is Claude Code only.
 
 This repo is where the plugins are built. You install them from the Engen-Tech marketplace, [Engen-Tech/plugin-marketplace](https://github.com/Engen-Tech/plugin-marketplace). The marketplace id of each plugin ends in `@engen-tech`.
 
@@ -23,6 +23,8 @@ This repo is where the plugins are built. You install them from the Engen-Tech m
 - **[steward-prose-gate](plugins/steward-prose-gate/README.md)**: sends back replies, and denies PR commands, whose text reads like AI-generated writing.
 - **[steward-delegation](plugins/steward-delegation/README.md)**: the delegation edict, seven pinned subagent profiles chosen by how hard the task is, and a gate that checks long runs of direct edits on the main thread.
 - **[steward-orchestration](plugins/steward-orchestration/README.md)**: primary and secondary session roles for initiatives that span several sessions. Claude Code only.
+- **[steward-pack-gate](plugins/steward-pack-gate/README.md)**: makes sure that changed files are reviewed against the stack packs your repo names, before the agent finishes or runs a command such as a push. A repo switches it on with a file. Claude Code and Codex only.
+- **[development-dojo](plugins/development-dojo/README.md)**: stack packs, which are short rule sets with a review checklist, for Python, FastAPI, Go naming, Vue, and writing less code. Skills only.
 
 Each plugin README says what it ships on each harness and how to configure it.
 
@@ -34,7 +36,8 @@ No plugin declares a dependency on another, so you install each one yourself. Pi
 |-|-|
 | Plain prose only | plainlanguage, steward-prose-gate |
 | Delegation | plainlanguage, steward-delegation; add steward-prose-gate to enforce the prose half of the edict |
-| Orchestration (Claude Code) | all four |
+| Rules for writing and reviewing code | development-dojo; add steward-delegation so that the agent and its subagents are told to use it, and steward-pack-gate to make the review certain (Claude Code, Codex) |
+| Orchestration (Claude Code) | plainlanguage, steward-prose-gate, steward-delegation, steward-orchestration |
 
 A plugin never fails because another one is missing. The delegation edict and the prose gate's block messages name the plainlanguage skill, but both work without it: steward-delegation tells the agent to apply its short writing rules instead. steward-orchestration tells you once when steward-delegation is missing.
 
@@ -50,6 +53,8 @@ claude plugin install plainlanguage@engen-tech --scope user
 claude plugin install steward-prose-gate@engen-tech --scope user
 claude plugin install steward-delegation@engen-tech --scope user
 claude plugin install steward-orchestration@engen-tech --scope user
+claude plugin install development-dojo@engen-tech --scope user
+claude plugin install steward-pack-gate@engen-tech --scope user
 ```
 
 Use the HTTPS URL as shown. If you use several `CLAUDE_CONFIG_DIR` profiles, install once per profile.
@@ -61,9 +66,10 @@ copilot plugin marketplace add Engen-Tech/plugin-marketplace
 copilot plugin install plainlanguage@engen-tech
 copilot plugin install steward-prose-gate@engen-tech
 copilot plugin install steward-delegation@engen-tech
+copilot plugin install development-dojo@engen-tech
 ```
 
-Close running Copilot sessions before you install, remove or replace a plugin. A running session keeps the hooks of a deleted plugin folder, and Copilot then denies every edit and shell command in it. Copilot lists steward-orchestration too, because it reads the same catalog, but nothing in it runs on Copilot. Do not install it there.
+Close running Copilot sessions before you install, remove or replace a plugin. A running session keeps the hooks of a deleted plugin folder, and Copilot then denies every edit and shell command in it. Copilot lists steward-orchestration too, because it reads the same catalog, but nothing in it runs on Copilot. steward-pack-gate does not support Copilot yet. Do not install either one there.
 
 ### Codex
 
@@ -72,6 +78,8 @@ codex plugin marketplace add Engen-Tech/plugin-marketplace
 codex plugin add plainlanguage@engen-tech
 codex plugin add steward-prose-gate@engen-tech
 codex plugin add steward-delegation@engen-tech
+codex plugin add development-dojo@engen-tech
+codex plugin add steward-pack-gate@engen-tech
 ```
 
 Codex does not run the hooks of a plugin you have not trusted. In an interactive session, review and trust each plugin's hooks with `/hooks`, and again after each plugin update: Codex records trust against the hook's current hash and skips a hook that is back in review. In `codex exec`, hooks of an untrusted plugin are skipped silently: no edict, no gate, no warning. For automation, run `codex exec --dangerously-bypass-hook-trust`. The Codex docs name that flag for vetted automation.
@@ -115,7 +123,7 @@ Only delegation:
 }
 ```
 
-`"skills": []` drops every skill in the package, plainlanguage too.
+`"skills": []` drops every skill in the package, plainlanguage and the stack packs too.
 
 pi's filters do not cover pi-subagents' own `subagents.agents` key, so the seven `steward.*` agents may still be listed when you filter out delegation. That does no harm.
 

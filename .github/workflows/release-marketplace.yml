@@ -5,7 +5,7 @@ name: release-marketplace
 
 on:
   push:
-    tags: ["steward-delegation--v*", "steward-prose-gate--v*", "steward-orchestration--v*"]
+    tags: ["*--v*"]
 
 permissions:
   contents: read

@@ -30,7 +30,12 @@ class PiPackageManifestTests(unittest.TestCase):
             root = REPO_ROOT / rel
             self.assertFalse(list(root.rglob("orchestrating*")), rel)
             for skill in root.rglob("SKILL.md"):
-                self.assertNotIn("orchestrat", skill.read_text(encoding="utf-8").lower(), skill)
+                self.assertNotRegex(skill.read_text(encoding="utf-8"), r"(?m)^name: orchestrat", skill)
+
+    def test_every_plugin_with_pi_skills_is_listed(self):
+        found = [*REPO_ROOT.glob("plugins/*/pi/skills"), *REPO_ROOT.glob("plugins/*-dojo/skills")]
+        self.assertEqual(sorted(self.pkg["pi"]["skills"]),
+                         sorted("./" + str(p.relative_to(REPO_ROOT)) for p in found))
 
 
 if __name__ == "__main__":

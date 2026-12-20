@@ -17,7 +17,6 @@
 # The token, if any, is read by the publisher from MARKETPLACE_TOKEN.
 set -euo pipefail
 
-PLUGINS="steward-delegation steward-prose-gate steward-orchestration"
 SOURCE="https://github.com/TejGandham/steward"
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -43,12 +42,11 @@ case "$tag" in
   *--v*) plugin="${tag%%--v*}"; version="${tag#*--v}" ;;
   *) fail "tag $tag is not <plugin>--v<version>" ;;
 esac
-case " $PLUGINS " in
-  *" $plugin "*) ;;
-  *) fail "$plugin is not a plugin of this repo ($PLUGINS)" ;;
-esac
+[[ "$plugin" =~ ^[a-z0-9-]+$ ]] || fail "$plugin is not a plugin name"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version $version is not MAJOR.MINOR.PATCH"
 commit="$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}")" || fail "no tag $tag"
+git cat-file -e "$commit:plugins/$plugin" 2>/dev/null \
+  || fail "$plugin is not a plugin of this repo at $tag ($(git ls-tree --name-only "$commit:plugins" | tr '\n' ' '))"
 git merge-base --is-ancestor "$commit" origin/main || fail "$tag ($commit) is not on origin/main"
 for manifest in .claude-plugin/plugin.json .codex-plugin/plugin.json .github/plugin/plugin.json; do
   path="plugins/$plugin/$manifest"

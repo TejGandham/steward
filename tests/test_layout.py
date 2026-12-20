@@ -134,9 +134,13 @@ def _run(argv, stdin_text, env, cwd):
 
 class NoCrossPluginPathTests(unittest.TestCase):
     def test_plugins_found(self):
-        self.assertEqual(PLUGIN_NAMES, ["steward-delegation",
-                                        "steward-orchestration",
-                                        "steward-prose-gate"])
+        self.assertTrue(PLUGIN_NAMES)
+        for name in PLUGIN_NAMES:
+            with self.subTest(plugin=name):
+                self.assertRegex(name, r"\A(steward-[a-z-]+|[a-z-]+-dojo)\Z")
+                self.assertTrue((PLUGINS_DIR / name / "README.md").is_file())
+                with open(PLUGINS_DIR / name / MANIFESTS[0], encoding="utf-8") as f:
+                    self.assertEqual(json.load(f)["name"], name)
 
     def test_no_plugin_points_into_another(self):
         for name in PLUGIN_NAMES:
@@ -254,6 +258,17 @@ class CopiedAloneTests(unittest.TestCase):
     def test_prose_gate_copied_alone(self):
         ran = self._check("steward-prose-gate")
         self.assertEqual({h for h, *_ in ran}, {"claude", "codex", "copilot", "pi"})
+
+    def test_pack_gate_copied_alone(self):
+        ran = self._check("steward-pack-gate")
+        self.assertEqual({h for h, *_ in ran}, {"claude", "codex"})
+
+    def test_every_other_plugin_ships_no_hooks(self):
+        covered = {"steward-delegation", "steward-orchestration", "steward-prose-gate",
+                   "steward-pack-gate"}
+        for name in sorted(set(PLUGIN_NAMES) - covered):
+            with self.subTest(plugin=name):
+                self.assertEqual(self._hook_runs(name), [])
 
 
 if __name__ == "__main__":
