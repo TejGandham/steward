@@ -86,7 +86,7 @@ description: Rules for Python code. Use when writing, editing or reviewing .py f
 **Rules**
 - `Applies when` and `Review checklist` are required. `Review checklist` is the only section a reviewer judges.
 - A checklist line is `- [ ] <prefix>.<n> — <rule>`. The prefix is lowercase letters and digits and belongs to one pack for good.
-- One obligation per rule id. A rule whose obligation changes gets a new id; only its wording may change under the old one.
+- One obligation per rule id, worded so that it says what counts as a miss. A rule whose obligation changes gets a new id; only its wording may change under the old one.
 - A removed id is never reused. The domain plugin lists removed ids in `retired-rules.txt`, outside the pack.
 - A rule is decidable from the work under review and the files it touches or names, without running anything.
 - `SKILL.md` stays under 3,500 bytes. Longer lookup material goes in `references/`. A checklist that does not fit is two packs.
@@ -240,8 +240,8 @@ The script and its messages stay the same; each harness adds only an adapter.
 
 - **Pack choice, Claude Code 2.1.353:** with the profile sentence, two domain plugins and 200 unrelated skills listed, Haiku (3 runs), Sonnet (3) and Opus (2) each loaded exactly the two matching packs, skipped a decoy and followed both rules.
 - **Pack choice, Codex, Copilot and pi (weaker):** two runs each, three packs as project skills, the instruction in `AGENTS.md`, main thread only. All six followed both rules and did not open the decoy.
-- **Pack choice with the plugins loaded:** 14 sessions with `development-dojo` 1.0.0 and `steward-delegation` 1.2.0 on Claude Code 2.1.353 (main thread, coder subagent, review), Codex 0.179.0 (main thread, review), GitHub Copilot 1.0.129 and pi 1.10.0 (main thread), in a folder that also held Go and Vue files. Every session loaded `python-stack-pack` and `code-minimalism-stack-pack` and no other pack.
-- **Loading a pack is not following it:** the task asked for a setting to be read, which `py.3` wants done through a settings object. With the final edict wording, Claude Code's main thread followed the rule and its subagent declared an override with a reason. Codex, Copilot and pi read the environment directly and did not say so. Reviews on Claude Code and Codex found the planted faults and named the rule ids. Only the gate makes the check certain.
+- **Pack choice with the plugins loaded:** 17 sessions with `development-dojo` 1.0.0 and `steward-delegation` 1.2.0 on Claude Code 2.1.353 (main thread, coder subagent, review), Codex 0.179.0 (main thread, review), GitHub Copilot 1.0.129 and pi 1.10.0 (main thread), in a folder that also held Go and Vue files. Every session loaded `python-stack-pack` and `code-minimalism-stack-pack` and no other pack.
+- **Following a pack depends on the rule's wording:** the task asked for a setting to be read, which `py.3` wants done through a settings object. While the rule only said "a settings object", Codex, Copilot and pi read the environment directly, twice under another name, and did not say so. Now that the rule says what counts as a miss, Codex and Copilot follow it and pi declared an override with a reason (one run each). Claude Code's main thread followed the rule and its subagent declared an override under the shorter wording. Reviews on Claude Code and Codex found the planted faults and named the rule ids.
 - **The gate on the real CLIs:** throwaway scripts in folders without git, with a two-rule pack. One or two runs per cell. "Passed" in those rows means that the gate asked, the file ended up following the pack, and a review was recorded before the agent finished or the command ran.
 
 | Case | Claude Code 2.1.353 | Codex 0.177.3 | pi 1.10.0 | GitHub Copilot 1.0.129 |

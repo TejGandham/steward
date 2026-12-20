@@ -55,6 +55,6 @@ The work changes files under `services/billing`.
 - End the name with `-stack-pack`, and let the name say the topic on its own.
 - Say in the description which files, dependency or kind of work the pack is for.
 - Keep `Applies when` and `Review checklist`. Other sections, such as `Do` and `Don't`, are optional and are not judged.
-- Write one obligation per rule. A reviewer must be able to judge it by reading, without running anything.
+- Write one obligation per rule, and say what counts as a miss. Agents find the gap in a vague rule. A reviewer must be able to judge it by reading, without running anything.
 - Give each pack its own prefix. Never use an id again for a different rule.
 - Keep `SKILL.md` under 3,500 bytes and put longer material in `references/`.
