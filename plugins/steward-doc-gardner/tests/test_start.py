@@ -51,14 +51,18 @@ class RecordRuleTests(GardnerTestCase):
                    "b.md": "# T\n\n- **Date:** 31 October 2026\n",
                    "c.md": "---\ntitle: T\ndate: 2026-10-31\n---\n# T\n",
                    "d.rst": "T\n=\n\n:Date: October 31, 2026\n",
-                   "e.md": "x\n" * 19 + "Decided: 2026-10-31\n"}
+                   "e.md": "x\n" * 19 + "Decided: 2026-10-31\n",
+                   "e2.md": "# T\n\n**Found by:** a reviewer, 2026-10-31\n"}
         others = {"f.md": "# T\n\nStatus: approved\n",
                   "g.md": "---\nlast_updated: 2026-10-31\n---\n# T\n",
                   "h.md": "---\nupdated: 2026-10-31\nlast_reviewed: 2026-10-31\nlast-verified: 2026-10-31\n"
                           "Lastmod: 2026-10-31\n---\n# T\n",
                   "i.md": "x\n" * 20 + "Decided: 2026-10-31\n",
                   "j.md": "# T\n\nWe looked on 2026-10-31 and found this: nothing.\n",
-                  "k.md": "# T\n\nSee https://example.com/2026-10-31\n"}
+                  "k.md": "# T\n\nSee https://example.com/2026-10-31\n",
+                  "l.md": "# T\n\nDesign: [the plan](../plans/2026-10-31-search.md)\n",
+                  "m.md": "# T\n\nStatus: see [the plan](../plans/2026-10-31-search.md)\n",
+                  "n.md": "# T\n\nVPN: one provider, installed 2026-10-31\n"}
         for name, text in {**records, **others}.items():
             self.write(name, text)
         self.assertEqual(self.living(*records, *others), list(others))
@@ -93,6 +97,18 @@ class ConfigTests(GardnerTestCase):
             "x/y/CHANGELOG.md": "changelog or release notes"})
         self.assertEqual(self.reasons("Left out"), {
             "docs/plans/gone.md": "skip in .steward/doc-gardner.json", "x/b.md": "skip in .steward/doc-gardner.json"})
+
+    def test_a_date_in_a_file_name_does_not_lock_the_text_around_it(self):
+        links = ["[plan](../plans/2026-10-31-search.md)", "`docs/2026-10-31.md`", "`2026-10-31_wiring.txt`",
+                 "https://example.com/2026-10-31/post", "`log/2026-10-31/`", "report-2026-10-31.html"]
+        dates = ["2026-10-31", "(2026-10-31)", "2026-10-31.", "On 2026-10-31. Then", "2026-10-31T10:00Z",
+                 "2026-10-31/2026-11-02", "_2026-10-31_", "`2026-10-31`", "2026-10-31 - done",
+                 "[plan](../plans/2026-10-31-search.md), checked 2026-11-02"]
+        texts = ["## S%d\n\n%s\n\n" % (i, text) for i, text in enumerate(links + dates)]
+        self.write("a.md", "# T\n\n" + "".join(texts) + "## 2026-10-31-wiring\n\nx\n")
+        self.start()
+        self.assertEqual([line.split('"')[1] for line in self.listed("Dated sections in living docs")],
+                         ["S%d" % i for i in range(len(links), len(texts))] + ["2026-10-31-wiring"])
 
     def test_living_switches_the_dated_section_rule_off(self):
         self.configure(living=["a.md"])

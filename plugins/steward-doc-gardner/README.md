@@ -47,13 +47,13 @@ Licences, files over 1 MB, and files that are not plain text are left out and li
 | its name, or a folder above it, carries a date | `notes/2026-10-31-wiring.md`, `log/20261031/a.md` |
 | a folder above it is named `adr`, `adrs`, `archive`, `decisions`, `design-docs`, `designs`, `incidents`, `plans`, `postmortems`, `proposals`, `research`, `rfcs`, `roadmap` or `specs` | `docs/plans/search.md` |
 | it is, or lies in a folder named as, a changelog, release notes, changes, history or news | `CHANGELOG.md`, `release-notes/v2.md` |
-| one of its first 20 lines is a `Key: value` line with a date | `Status: approved, 2026-12-20` |
+| one of its first 20 lines is a `Key: value` line with a date, and the key says when something was written, found or decided | `Status: approved, 2026-12-20` |
 
-Keys that say when a living doc was last touched do not count: `updated`, `last_updated`, `last_reviewed`, `last_verified` and `lastmod`.
+Such a key holds one of these words: `status`, `date`, `dated`, `created`, `written`, `published`, `recorded`, `reported`, `found`, `observed`, `measured`, `tested`, `proposed`, `decided`, `decision`, `approved`, `accepted`, `adopted`, `superseded`. Keys that say when a living doc was last touched do not count: `updated`, `last_updated`, `last_reviewed`, `last_verified` and `lastmod`.
 
 **A section in a living doc is a record** when its heading or text carries a date. It stays byte for byte, and a dated heading covers its subsections too. Dates in fenced code do not count, nor do the keys above in front matter. A `.txt` file, or a doc without headings, is one section.
 
-A date is `2026-10-31`, `31 October 2026` or `October 31, 2026`, also with a short month name.
+A date is `2026-10-31`, `31 October 2026` or `October 31, 2026`, also with a short month name. In a section's text, a date that is part of a path or file name does not count, so a link to `plans/2026-10-31-search.md` locks nothing.
 
 ## Correct the rules for your repo
 

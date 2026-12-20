@@ -47,6 +47,9 @@ OTHER_FOLDERS = {"node_modules", "bower_components", "site-packages", "vendor", 
 RECORD_FOLDERS = {"adr", "adrs", "archive", "decisions", "design-docs", "designs", "incidents", "plans",
                   "postmortems", "proposals", "research", "rfcs", "roadmap", "specs"}
 UPDATE_KEYS = {"updated", "lastupdated", "lastreviewed", "lastverified", "lastmod"}
+RECORD_WORDS = {"status", "date", "dated", "created", "written", "published", "recorded", "reported", "found",
+                "observed", "measured", "tested", "proposed", "decided", "decision", "approved", "accepted",
+                "adopted", "superseded"}
 LICENCE = re.compile(r"(?i:(third[-_ ]?party[-_ ]?)?(licen[sc]es?|notices?|copying|copyright|unlicense))"
                      r"|LICEN[SC]E[-_. ].+")
 CHANGELOG = re.compile(r"(.*[-.])?(change-?logs?|release-?notes?)([-.].*)?|changes|history|news")
@@ -55,9 +58,12 @@ YEAR, MONTH_NO, DAY_NO = r"(?:19|20)\d\d", r"(?:0[1-9]|1[0-2])", r"(?:0[1-9]|[12
 MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|"
          r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?")
 DAY = r"(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?"
-DATE = re.compile(rf"(?<!\d){YEAR}-{MONTH_NO}-{DAY_NO}(?!\d)"
-                  rf"|(?<!\d){DAY}[\s-]+(?:of\s+)?{MONTH},?[\s-]+{YEAR}(?!\d)"
-                  rf"|\b{MONTH}[\s-]+{DAY},?[\s-]+{YEAR}(?!\d)", re.I)
+NUMERIC = rf"(?<!\d){YEAR}-{MONTH_NO}-{DAY_NO}(?!\d)"
+NAMED = (rf"|(?<!\d){DAY}[\s-]+(?:of\s+)?{MONTH},?[\s-]+{YEAR}(?!\d)"
+         rf"|\b{MONTH}[\s-]+{DAY},?[\s-]+{YEAR}(?!\d)")
+DATE = re.compile(NUMERIC + NAMED, re.I)
+# In text, a date that is part of a path or file name names a file and dates nothing.
+DATE_IN_TEXT = re.compile(rf"(?<![/\\]){NUMERIC}(?![-/][a-z]|_[a-z0-9]|(?-i:\.[a-z]))" + NAMED, re.I)
 DATE_IN_NAME = re.compile(rf"(?<!\d){YEAR}([-.]?){MONTH_NO}\1{DAY_NO}(?!\d)")
 KEY_LINE = re.compile(r"[\s>*_+:-]*([A-Za-z][\w /-]{0,40}?)[\s*_]*:[*_]*\s+(.*)")
 
@@ -228,7 +234,7 @@ def blocks(data: bytes, name: str) -> list[Block]:
         text = "\n".join(lines[n] for n in range(start, end)
                          if n not in code and not (n < front and update_key(lines[n])))
         found.append(Block(title, start + 1, "".join(raw[start:end]).rstrip("\r\n"),
-                           dated or DATE.search(text) is not None))
+                           dated or DATE_IN_TEXT.search(text) is not None))
     return found
 
 
@@ -362,7 +368,8 @@ def record_reason(rel: str, data: bytes) -> str:
         return "changelog or release notes"
     for line in data.decode("utf-8", "surrogateescape").splitlines()[:20]:
         match = KEY_LINE.match(line)
-        if match and DATE.search(match.group(2)) and not update_key(line):
+        if (match and DATE_IN_TEXT.search(match.group(2)) and not update_key(line)
+                and RECORD_WORDS.intersection(re.findall("[a-z]+", match.group(1).lower()))):
             return "dated line at the top"
     return ""
 
