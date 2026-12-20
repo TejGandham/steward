@@ -1,6 +1,6 @@
 # Proposal: stack packs, domain plugins and an optional pack gate
 
-Status: approved by the operator, 2026-12-20. Built for Claude Code and Codex: `development-dojo` 1.0.0, `steward-delegation` 1.2.0 and `steward-pack-gate` 1.0.0. What is left is under "Order of work".
+Status: approved by the operator, 2026-12-20. Built for Claude Code and Codex: `development-dojo` 1.0.0, `steward-delegation` 1.2.0 and `steward-pack-gate` 1.0.1. What is left is under "Order of work".
 
 Marks: **(operator decided)** was stated by the operator. Everything else is this document's proposal.
 
@@ -193,6 +193,7 @@ In `hard`, `before` commands stay denied in every case except `accept`. The gate
 
 - The hooks write fingerprints and settled versions to `${XDG_STATE_HOME:-~/.local/state}/steward-pack-gate/`, one small file per settled version, so that sessions do not overwrite each other.
 - The agent's commands may run in a sandbox that allows writes only in the work tree. They write to `.steward/inbox/`, which carries its own ignore file. The next hook call moves the result out. The gate uses the inbox only when `.steward` and `.steward/inbox` are real folders, and it deletes only files that it made itself, so a repo cannot point it at other files.
+- The hooks make a random key in the state folder, and the commands sign every ticket, record, `pause` and `accept` with it, together with the folder and the file name. A hook ignores an inbox file without a valid signature. Otherwise a pull request could bring the acceptance of its own change along. The key does not stop the agent itself, which can read it.
 - Nothing is committed, so a review counts only on the machine where it was made. Deviations stay visible in the code as `PACK-OVERRIDE` markers.
 
 ### When something is wrong

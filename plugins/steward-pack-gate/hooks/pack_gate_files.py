@@ -6,9 +6,11 @@ Stdlib only, python3.9+.
 """
 
 import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import stat
 import tempfile
 import time
@@ -112,6 +114,8 @@ class InvalidGate(ValueError):
 
 def _regex(pattern):
     pattern = re.sub(r"^(\./|/)+", "", pattern)
+    # Repeated wildcards mean one, and would make a failed match very slow.
+    pattern = re.sub(r"(\*\*/)+", "**/", re.sub(r"\*{3,}", "**", pattern))
     if pattern.endswith("/"):
         pattern += "**"
     out, i = "", 0
@@ -372,6 +376,48 @@ class Store:
         self.folder = os.path.join(base, "steward-pack-gate")
         self.sessions = os.path.join(self.folder, "sessions")
         self.settled = os.path.join(self.folder, "settled")
+        self.key_file = os.path.join(self.folder, "key")
+
+    # -- the key that marks inbox files as this machine's own
+
+    def make_key(self):
+        try:
+            self._key()
+        except NoKey:
+            # Only a damaged key is replaced: of two first sessions, one key wins.
+            write_text(self.key_file, secrets.token_hex(32), replace=os.path.exists(self.key_file))
+
+    def _key(self):
+        try:
+            with open(self.key_file, encoding="utf-8") as f:
+                key = f.read()
+        except (OSError, ValueError) as error:
+            raise NoKey("cannot read %s (%s): its hooks have not run on this machine, or a sandbox hides the file"
+                        % (self.key_file, getattr(error, "strerror", None) or "damaged"))
+        if not re.fullmatch(r"[0-9a-f]{64}", key):
+            raise NoKey("%s is damaged: the next session makes a new one" % self.key_file)
+        return key.encode()
+
+    def _mac(self, root, name, data):
+        """The proof that a command on this machine wrote this file for this
+        folder. A file that came with the repo cannot have it."""
+        text = json.dumps([root, name, {k: v for k, v in data.items() if k != "mac"}], sort_keys=True)
+        return hmac.new(self._key(), text.encode(), hashlib.sha256).hexdigest()
+
+    def post(self, root, name, data):
+        """Write a signed file to the inbox."""
+        return put_in_inbox(root, name, json.dumps(dict(data, mac=self._mac(root, name, data))) + "\n")
+
+    def read_post(self, root, path):
+        """The content of an inbox file that `post` wrote, or {}."""
+        data = read_json(path)
+        mac = data.pop("mac", None)
+        try:
+            good = isinstance(mac, str) and hmac.compare_digest(
+                mac.encode("utf-8", "replace"), self._mac(root, os.path.basename(path), data).encode())
+        except NoKey:
+            good = False
+        return data if good else {}
 
     # -- sessions
 
@@ -403,6 +449,7 @@ class Store:
     def load(self, session_id, root):
         """The session's state for a folder. The first call stores the files
         as they are; it never replaces what another call has stored."""
+        self.make_key()
         path = self.session_path(session_id, root)
         session = self._read(path, root)
         if session:
@@ -447,7 +494,7 @@ class Store:
         for path in own:
             if not os.path.basename(path).startswith(("record-", "accept-")):
                 continue
-            data = read_json(path)
+            data = self.read_post(root, path)
             files = data.get("files")
             if isinstance(data.get("pack"), str) and isinstance(files, dict):
                 for file, sha in files.items():
@@ -457,6 +504,16 @@ class Store:
                         write_text(self._settled_path(data["pack"], sha), json.dumps(entry) + "\n")
             remove(path)
         remove_older(own, 1)
+
+    def take_pauses(self, root):
+        """The reasons of every pause in the inbox, which are used up by this."""
+        reasons = []
+        for path in [] if inbox_problem(root) else own_files(os.path.join(root, INBOX), "inbox"):
+            if os.path.basename(path).startswith("pause-"):
+                reason = self.read_post(root, path).get("reason")
+                if remove(path) and isinstance(reason, str):
+                    reasons.append(reason)
+        return reasons
 
     def clean(self):
         remove_older(own_files(self.settled, "settled"), 90)
@@ -479,6 +536,10 @@ def read_json(path):
 
 
 class UnsafeInbox(OSError):
+    pass
+
+
+class NoKey(OSError):
     pass
 
 
@@ -508,14 +569,3 @@ def put_in_inbox(root, name, text):
     path = os.path.join(inbox, name)
     write_text(path, text)
     return path
-
-
-def take_pauses(root):
-    """The reasons of every pause in the inbox, which are used up by this."""
-    reasons = []
-    for path in [] if inbox_problem(root) else own_files(os.path.join(root, INBOX), "inbox"):
-        if os.path.basename(path).startswith("pause-"):
-            reason = read_json(path).get("reason")
-            if remove(path) and isinstance(reason, str):
-                reasons.append(reason)
-    return reasons

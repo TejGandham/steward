@@ -94,7 +94,7 @@ mkdir -p ~/.claude/steward-pack-gate && echo off > ~/.claude/steward-pack-gate/g
 - A review counts only on the machine where it was made. It stays valid for 90 days, also when the pack gains a rule.
 - If the script fails, takes longer than 30 seconds or `python3` is missing, the agent goes on. The first look at a session's files reads all gated files: about 0.2 seconds for 1,800 files, and about 8 seconds for 34,000.
 
-Fingerprints and settled versions are in `${XDG_STATE_HOME:-~/.local/state}/steward-pack-gate/`. The agent's commands write to `.steward/inbox/` in the repo, which ignores itself in git; the next hook empties it. `.steward` and `.steward/inbox` must be real folders: the gate does not use an inbox behind a link.
+Fingerprints and settled versions are in `${XDG_STATE_HOME:-~/.local/state}/steward-pack-gate/`. The agent's commands write to `.steward/inbox/` in the repo, which ignores itself in git; the next hook empties it. They sign what they write with a key from the state folder, so files that a repo or a pull request brings along do not count. The agent needs to read that folder: a sandbox that hides it makes the commands fail with the cause. `.steward` and `.steward/inbox` must be real folders: the gate does not use an inbox behind a link.
 
 ## Development
 
