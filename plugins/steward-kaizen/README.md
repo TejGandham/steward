@@ -58,9 +58,8 @@ A pack from a plugin is never changed. You get the text to send to its owner, or
 - The script does not judge whether a rule is good or whether it loosens another one. The agent does, and you review the diff.
 - An agent can ignore the skill and edit a pack by hand. `check` notices that when it runs; nothing forces an agent to run it.
 - Binary files and files over 1 MB are not read. The output says how many were skipped. A marker in a line over 5,000 characters is listed apart. The commit of a marker whose text changed in over 100 commits is given as unknown.
-- The script recognises comments by their signs, not by parsing the language. A marker in a multi-line string can count as a comment.
+- The script recognises comments by their signs, not by parsing the language. A marker in a multi-line string, or in code after a string that holds `/*` or `<!--`, can count as one in a comment.
 - In a shallow clone the origin of a marker is unknown, and an id that only the missing history knows could come back. `add` warns about that.
-- The script knows a comment by its signs and does not parse the language. After a `/*` or `<!--` inside a string, a marker in plain code can count as one in a comment.
 - A reason that goes on over several lines is shown up to the end of its first line. The agent reads the rest at the place.
 - The origin is looked up for at most 200 markers in one run.
 
