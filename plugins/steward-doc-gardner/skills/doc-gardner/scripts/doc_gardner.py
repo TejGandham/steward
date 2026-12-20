@@ -58,14 +58,16 @@ YEAR, MONTH_NO, DAY_NO = r"(?:19|20)\d\d", r"(?:0[1-9]|1[0-2])", r"(?:0[1-9]|[12
 MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|"
          r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?")
 DAY = r"(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?"
-NUMERIC = rf"(?<!\d){YEAR}-{MONTH_NO}-{DAY_NO}(?!\d)"
+ONE_OR_TWO = r"(?:0?[1-9]|[12]\d|3[01])"
+NUMERIC = (rf"(?<!\d)(?<!\d\.)(?:{YEAR}(?P<ymd>[-/.]){MONTH_NO}(?P=ymd){DAY_NO}"
+           rf"|{ONE_OR_TWO}(?P<dmy>[-/.]){ONE_OR_TWO}(?P=dmy){YEAR})(?!\d)")
 NAMED = (rf"|(?<!\d){DAY}[\s-]+(?:of\s+)?{MONTH},?[\s-]+{YEAR}(?!\d)"
          rf"|\b{MONTH}[\s-]+{DAY},?[\s-]+{YEAR}(?!\d)")
 DATE = re.compile(NUMERIC + NAMED, re.I)
 # In text, a date that is part of a path or file name names a file and dates nothing.
 DATE_IN_TEXT = re.compile(rf"(?<![/\\]){NUMERIC}(?![-/][a-z]|_[a-z0-9]|(?-i:\.[a-z]))" + NAMED, re.I)
 DATE_IN_NAME = re.compile(rf"(?<!\d){YEAR}([-.]?){MONTH_NO}\1{DAY_NO}(?!\d)")
-KEY_LINE = re.compile(r"[\s>*_+:-]*([A-Za-z][\w /-]{0,40}?)[\s*_]*:[*_]*\s+(.*)")
+KEY_LINE = re.compile(r"[\s>*_+:-]*([A-Za-z][\w /-]{0,40}?)[\s*_]*(?::[*_]*\s+|=\s*)(.*)")
 
 
 class Stop(Exception):
@@ -148,8 +150,9 @@ def code_lines(lines: list[str], kind: str) -> set[int]:
 
 
 def front_matter(lines: list[str]) -> int:
-    """The number of lines of front matter at the top."""
-    if len(lines) > 1 and lines[0].rstrip() in ("---", "+++") and re.match(r"[\w.-]+\s*[:=]", lines[1]):
+    """The number of lines of front matter at the top. It may start with comments."""
+    first = next((line for line in lines[1:] if not line.startswith("#")), "")
+    if lines and lines[0].rstrip() in ("---", "+++") and re.match(r"[\w.-]+\s*[:=]", first):
         for i in range(1, len(lines)):
             if lines[i].rstrip() == lines[0].rstrip():
                 return i + 1
@@ -171,7 +174,7 @@ def headings(lines: list[str], kind: str, skip: set[int]) -> Iterator[tuple[int,
 
 
 def markdown_headings(lines: list[str], skip: set[int]) -> Iterator[tuple[int, int, str]]:
-    paragraph = None
+    paragraph = None  # its first line, or -1 when it holds a list, a quote, a table or HTML
     for i, line in enumerate(lines):
         if i in skip or not line.strip():
             paragraph = None
@@ -183,12 +186,13 @@ def markdown_headings(lines: list[str], skip: set[int]) -> Iterator[tuple[int, i
             closed = open_title != title and (not open_title or open_title[-1].isspace())
             yield i, len(match.group(1)), open_title.rstrip() if closed else title
             paragraph = None
-        elif re.match(r" {0,3}(=+|-+)\s*$", line) and paragraph is not None and not re.match(
-                r"[\s>|*+-]|\d+[.)]", lines[paragraph]):
+        elif re.match(r" {0,3}(=+|-+)\s*$", line) and paragraph is not None and paragraph >= 0:
             yield paragraph, 1 if "=" in line else 2, " ".join(s.strip() for s in lines[paragraph:i])
             paragraph = None
         elif re.match(r" {0,3}([-*_])(\s*\1){2,}\s*$", line):
             paragraph = None
+        elif re.match(r"[\s>|*+<-]|\d+[.)]", line):
+            paragraph = -1
         elif paragraph is None:
             paragraph = i
 
@@ -336,14 +340,14 @@ def find_docs(root: str) -> list[str]:
         return (left_out(parent) or name.startswith(".") or name in OTHER_FOLDERS or os.path.islink(path)
                 or any(os.path.lexists(os.path.join(path, mark)) for mark in ("SKILL.md", "pyvenv.cfg")))
 
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
     try:
-        git = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=root,
+        git = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=root, env=env,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        listed = None if git.returncode else {os.fsdecode(name) for name in git.stdout.split(b"\0") if name}
+        listed = {os.fsdecode(name) for name in git.stdout.split(b"\0") if name and not git.returncode}
     except OSError:
-        listed = None
-    if listed is None:
         listed = set()
+    if not listed:  # no git, or a folder that the repo around it ignores
         for folder, folders, files in os.walk(root):
             rel = os.path.relpath(folder, root)
             rel = "" if rel == "." else rel + "/"
@@ -359,7 +363,7 @@ def record_reason(rel: str, data: bytes) -> str:
     """Why the doc is a record, or "" for a living doc."""
     names = [name.lower().replace("_", "-") for name in rel.split("/")]
     names[-1] = os.path.splitext(names[-1])[0]
-    if any(DATE.search(name) or DATE_IN_NAME.search(name) for name in names):
+    if DATE.search("/".join(names)) or any(map(DATE_IN_NAME.search, names)):
         return "date in the path"
     for name in names[:-1]:
         if name in RECORD_FOLDERS:
@@ -437,7 +441,7 @@ def start(root: str, changed: list[str]) -> int:
         data, why = (b"", "") if big else read(root, rel)
         names = rel.split("/")
         reason = (f"skip in {CONFIG}" if "skip" in listed
-                  else "licence" if LICENCE.fullmatch(os.path.splitext(names[-1])[0]) or "LICENSES" in names[:-1]
+                  else "licence" if LICENCE.fullmatch(os.path.splitext(names[-1])[0]) or {"licenses", "licences"}.intersection(n.lower() for n in names[:-1])
                   else "over 1 MB" if big else why if data is None
                   else "not plain text" if b"\0" in data else "")
         if reason:
@@ -526,10 +530,15 @@ class Run:
 
     def put(self, rel: str, have: bytes, want: bytes) -> None:
         """Write a real doc. The log is written first, so a run that is cut off knows its own text."""
-        log = os.path.join(self.path, "written.json")
+        log, before = os.path.join(self.path, "written.json"), dict(self.log)
         self.log[rel] = [digest(have), digest(want)]
         save_json(log, self.log)
-        save(os.path.join(self.root, rel), want)
+        try:
+            save(os.path.join(self.root, rel), want)
+        except OSError:
+            self.log = before
+            save_json(log, self.log)
+            raise
         self.log[rel] = [digest(want)]
         save_json(log, self.log)
 
@@ -643,6 +652,8 @@ def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
+        if os.sep != "/":
+            raise Stop("this script does not run on Windows: it would not recognise the folders that hold records")
         if args.command == "start":
             return start(args.root, args.changed)
         return apply(args.run) if args.command == "apply" else undo(args.run)

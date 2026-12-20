@@ -19,7 +19,8 @@ class RecordRuleTests(GardnerTestCase):
 
     def test_a_date_in_the_path(self):
         dated = ["notes/2026-10-31-wiring.md", "notes/2026_10_31.md", "log/20261031/a.md", "2026-10-31/b.md",
-                 "notes/31 October 2026.md", "notes/october-31-2026.md"]
+                 "notes/31 October 2026.md", "notes/october-31-2026.md", "notes/10-31-2026.md", "notes/31.10.2026-x.md",
+                 "posts/2026/10/31/a.md"]
         undated = ["notes/wiring.md", "notes/2026-13-31.md", "notes/v1.2026.md", "notes/120261031.md",
                    "notes/2026-10.md"]
         for name in dated + undated:
@@ -52,7 +53,9 @@ class RecordRuleTests(GardnerTestCase):
                    "c.md": "---\ntitle: T\ndate: 2026-10-31\n---\n# T\n",
                    "d.rst": "T\n=\n\n:Date: October 31, 2026\n",
                    "e.md": "x\n" * 19 + "Decided: 2026-10-31\n",
-                   "e2.md": "# T\n\n**Found by:** a reviewer, 2026-10-31\n"}
+                   "e2.md": "# T\n\n**Found by:** a reviewer, 2026-10-31\n",
+                   "e3.md": "+++\ntitle = \"T\"\ndate = 2026-10-31\n+++\n\n# T\n\nWe use Postgres.\n",
+                   "e4.md": "+++\ndate=2026-10-31T10:00:00Z\n+++\n# T\n"}
         others = {"f.md": "# T\n\nStatus: approved\n",
                   "g.md": "---\nlast_updated: 2026-10-31\n---\n# T\n",
                   "h.md": "---\nupdated: 2026-10-31\nlast_reviewed: 2026-10-31\nlast-verified: 2026-10-31\n"
@@ -62,11 +65,14 @@ class RecordRuleTests(GardnerTestCase):
                   "k.md": "# T\n\nSee https://example.com/2026-10-31\n",
                   "l.md": "# T\n\nDesign: [the plan](../plans/2026-10-31-search.md)\n",
                   "m.md": "# T\n\nStatus: see [the plan](../plans/2026-10-31-search.md)\n",
-                  "n.md": "# T\n\nVPN: one provider, installed 2026-10-31\n"}
+                  "n.md": "# T\n\nVPN: one provider, installed 2026-10-31\n",
+                  "o.md": "+++\ntitle = \"T\"\nlastmod = 2026-10-31\n+++\n# T\n",
+                  "p.md": "---\n# made by a tool\nupdated: 2026-10-31\n---\n# T\n"}
         for name, text in {**records, **others}.items():
             self.write(name, text)
         self.assertEqual(self.living(*records, *others), list(others))
         self.assertEqual(set(self.reasons().values()), {"dated line at the top"})
+        self.assertEqual([line for line in self.listed("Dated sections in living docs") if line[0] in "ghop"], [])
 
     def test_folders_above_the_root_do_not_count(self):
         root = os.path.join(self.tmp, "2026-10-31", "plans", "node_modules", ".x", "repo")
@@ -100,8 +106,10 @@ class ConfigTests(GardnerTestCase):
 
     def test_a_date_in_a_file_name_does_not_lock_the_text_around_it(self):
         links = ["[plan](../plans/2026-10-31-search.md)", "`docs/2026-10-31.md`", "`2026-10-31_wiring.txt`",
-                 "https://example.com/2026-10-31/post", "`log/2026-10-31/`", "report-2026-10-31.html"]
+                 "https://example.com/2026-10-31/post", "`log/2026-10-31/`", "report-2026-10-31.html",
+                 "https://example.com/2026/10/31/post", "version 1.10.2", "10.31.20261"]
         dates = ["2026-10-31", "(2026-10-31)", "2026-10-31.", "On 2026-10-31. Then", "2026-10-31T10:00Z",
+                 "2026/10/31", "2026.10.31", "10/31/2026", "31.10.2026", "1-2-2026.",
                  "2026-10-31/2026-11-02", "_2026-10-31_", "`2026-10-31`", "2026-10-31 - done",
                  "[plan](../plans/2026-10-31-search.md), checked 2026-11-02"]
         texts = ["## S%d\n\n%s\n\n" % (i, text) for i, text in enumerate(links + dates)]
@@ -282,6 +290,22 @@ class NoGitTests(GardnerTestCase):
         self.assertEqual(self.names("Living docs"), ["a.md"])
         self.assertEqual(self.names("Records"), ["docs/plans/a.md"])
         self.assertIn("Scope: the whole folder", self.out)
+
+    def test_a_folder_that_git_ignores(self):
+        self.run_git("init", "-q")
+        self.write(".gitignore", "out/\n")
+        self.write("out/a.md")
+        self.root = os.path.join(self.root, "out")
+        self.start()
+        self.assertEqual(self.names("Living docs"), ["a.md"])
+
+    def test_a_git_hook_of_another_repo(self):
+        other = os.path.join(self.tmp, "other")
+        os.mkdir(other)
+        self.write("a.md")
+        self.run_git("init", "-q", other)
+        self.start(env={**self.env, "GIT_DIR": os.path.join(other, ".git"), "GIT_WORK_TREE": other})
+        self.assertEqual(self.names("Living docs"), ["a.md"])
 
     def test_git_that_fails_or_is_missing(self):
         self.write(".git", "gitdir: /nowhere\n")

@@ -176,6 +176,7 @@ class RefusalTests(ApplyCase):
         self.addCleanup(os.chmod, self.root + "/docs", 0o700)
         self.assertRefused(GUIDE, "cannot be written")
         self.assertEqual(self.listed("Written"), ["README.md"])
+        self.assertEqual(list(json.loads(self.read("written.json", self.run_dir))), ["README.md"])
 
 
 class DatedSectionTests(ApplyCase):
@@ -241,6 +242,10 @@ class DatedSectionTests(ApplyCase):
         for name, text, heading in [
             ("a.md", "T\n===\n\nold\n\nFound %s\n-----\n\nEDIT\n" % date, "Found " + date),
             ("b.md", "## Log %s\n\n- item\n---\nEDIT\n" % date, "Log " + date),
+            ("b1.md", "## Log %s\n\nWe chose:\n- item\n---\nEDIT\n" % date, "Log " + date),
+            ("b2.md", "## Log %s\n\nWe chose:\n> quote\nand more\n---\nEDIT\n" % date, "Log " + date),
+            ("b3.md", "## Log %s\n\n<div>\nx\n---\nEDIT\n" % date, "Log " + date),
+            ("b4.md", "## Log %s\n\nNext\npart\n---\n\nEDIT\n" % date, None),
             ("c.md", "# T\n\n```\n# %s\n```\n\nEDIT\n" % date, None),
             ("d.md", "# T\n\n~~~~\n```\n%s\n~~~\n~~~~\n\nEDIT\n" % date, None),
             ("e.md", "# T\n\n```\nnever closed %s\n\nEDIT\n" % date, "T"),
