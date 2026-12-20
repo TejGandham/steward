@@ -137,6 +137,15 @@ class IdTests(KaizenTestCase):
         self.write(CLAUDE, SKILL)
         self.assert_next(7)
 
+    def test_a_retired_id_in_a_folder_that_git_ignores(self):
+        self.git("init", "-q")
+        self.write(".gitignore", ".claude/\n")
+        for number, folder in enumerate((".claude/skills/billing-stack-pack", ".claude/skills", ".claude"), 7):
+            with self.subTest(folder=folder):
+                self.write(CLAUDE, SKILL)
+                self.write(f"{folder}/retired-rules.txt", f"bill.{number} x\n")
+                self.assert_next(number + 1)
+
     def test_a_retired_id_in_a_file_with_a_zero_byte(self):
         self.write(CLAUDE, SKILL)
         self.write("retired-rules.txt", b"bill.7 x\n\0\n")

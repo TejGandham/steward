@@ -729,6 +729,19 @@ def start(root: str, given: List[str]) -> int:
     return 0
 
 
+def retired(run: Run) -> Iterator[str]:
+    """The retired-rules.txt files beside and above the run's packs, which git may ignore."""
+    folders = {""}
+    for rel in (rel for pack in run.packs.values() for rel in pack.files):
+        while rel:
+            rel = os.path.dirname(rel)
+            folders.add(rel)
+    for folder in folders:
+        path = os.path.join(run.root, folder, "retired-rules.txt")
+        if os.path.isfile(path) and os.path.realpath(path) == path:
+            yield read(path).decode("utf-8", "replace")
+
+
 def next_number(found: Scan, run: Run, prefix: str) -> Tuple[int, bool]:
     """One more than every number this prefix ever had, in any pack, and whether the whole history was read."""
     packs = list(run.packs.values())
@@ -736,7 +749,7 @@ def next_number(found: Scan, run: Run, prefix: str) -> Tuple[int, bool]:
              *(f":(literal){rel}" for pack in packs for rel in pack.files)]
     history = git(found.root, "log", "--all", "-m", "-p", "--text", "-U0", "--format=", "--no-color",
                   "--no-textconv", "--no-ext-diff", rf"-G{prefix}\.[0-9]", "--", *paths) if found.git else ""
-    text = "\n".join([history or "", *found.ids, *(line for pack in packs for line in pack.added),
+    text = "\n".join([history or "", *found.ids, *retired(run), *(line for pack in packs for line in pack.added),
                       *(data.decode("utf-8", "replace") for pack in packs for data in pack.files.values())])
     numbers = re.findall(rf"(?<![\w.]){prefix}\.([0-9]{{1,6}})(?!\w)", text)
     return max(map(int, numbers)) + 1, found.git and not found.shallow and history is not None
