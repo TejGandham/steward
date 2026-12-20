@@ -19,6 +19,7 @@ unusable run.
 from __future__ import annotations
 
 import argparse
+import bisect
 import difflib
 import fnmatch
 import functools
@@ -32,7 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from typing import Iterator, NamedTuple
 from urllib.parse import unquote
 
@@ -41,6 +42,7 @@ RUNS = ".steward/doc-gardner"
 KEEP_SECONDS = 7 * 86400
 MAX_BYTES = 1_000_000
 MAX_ROWS = 200
+TOP_LINES = 20
 
 DOC_ENDINGS = (".md", ".mdx", ".markdown", ".rst", ".adoc", ".txt")
 MARKDOWN = (".md", ".mdx", ".markdown")
@@ -61,7 +63,7 @@ MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|a
          r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?")
 DAY = r"(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?"
 ONE_OR_TWO = r"(?:0?[1-9]|[12]\d|3[01])"
-NUMERIC = (rf"(?<!\d)(?<!\d\.)(?:{YEAR}(?P<ymd>[-/.]){MONTH_NO}(?P=ymd){DAY_NO}"
+NUMERIC = (rf"(?<!\d)(?<!\d\.)(?:{YEAR}(?:(?P<ymd>[-/])(?:0?[1-9]|1[0-2])(?P=ymd){ONE_OR_TWO}|\.{MONTH_NO}\.{DAY_NO})"
            rf"|{ONE_OR_TWO}(?P<dmy>[-/.]){ONE_OR_TWO}(?P=dmy){YEAR})(?!\d)")
 NAMED = (rf"|(?<!\d){DAY}[\s-]+(?:of\s+)?{MONTH},?[\s-]+{YEAR}(?!\d)"
          rf"|\b{MONTH}[\s-]+{DAY},?[\s-]+{YEAR}(?!\d)")
@@ -71,8 +73,9 @@ DATE_IN_TEXT = re.compile(rf"(?<![/\\]){NUMERIC}(?![-/][a-z]|_[a-z0-9]|(?-i:\.[a
 DATE_IN_NAME = re.compile(rf"(?<!\d){YEAR}([-.]?){MONTH_NO}\1{DAY_NO}(?!\d)")
 KEY_LINE = re.compile(r"[\s>*_+:-]*([A-Za-z][\w /-]{0,40}?)[\s*_]*(?::[*_]*\s+|=\s*)(.*)")
 
-LINK = re.compile(r"\]\(\s*(?:<([^<>]*)>|([^\s()<>]+(?:\([^\s()<>]*\)[^\s()<>]*)*))"
-                  r"|^ {0,3}\[[^\]^][^\]]*\]:\s*<?([^\s<>]+)")
+CODE_SPAN = re.compile(r"``[^`]+(?:`[^`]+)*``|`[^`]*`")
+LINK = re.compile(r"(?<!\\)\]\(\s*(?:<([^<>]*)>|([^\s()<>]+(?:\([^\s()<>]*\)[^\s()<>]*)*))"
+                  r"|^ {0,3}\[[^\]^][^\]]*\]:\s*(?:<([^<>]+)>|([^\s<>]+))")
 
 
 class Stop(Exception):
@@ -134,11 +137,13 @@ class Block(NamedTuple):
 
 
 def code_lines(lines: list[str], kind: str) -> set[int]:
-    """The lines in fenced code. A block that is never closed counts as text."""
+    """The lines in fenced code after the front matter. A block that is never closed counts as text."""
     adoc = kind == ".adoc"
-    opening = re.compile(r"(-{4,}|\.{4,})\s*$|(`{3,})" if adoc else r" {0,3}(?:(`{3,})[^`]*$|(~{3,}))")
-    found, block, fence = set(), [], ""
+    opening = re.compile(r"(-{4,}|\.{4,})\s*$|(`{3,})[^`]*$" if adoc else r" {0,3}(?:(`{3,})[^`]*$|(~{3,}))")
+    found, block, fence, front = set(), [], "", front_matter(lines)
     for i, line in enumerate(lines):
+        if i < front:
+            continue
         if fence:
             block.append(i)
             mark = line.strip()
@@ -158,9 +163,10 @@ def code_lines(lines: list[str], kind: str) -> set[int]:
 def front_matter(lines: list[str]) -> int:
     """The number of lines of front matter at the top. It may start with comments."""
     first = next((line for line in lines[1:] if not line.startswith("#")), "")
-    if lines and lines[0].rstrip() in ("---", "+++") and re.match(r"[\w.-]+\s*[:=]", first):
+    mark = lines[0].lstrip("\ufeff").rstrip() if lines else ""
+    if mark in ("---", "+++") and re.match(r"[\w.-]+\s*[:=]", first):
         for i in range(1, len(lines)):
-            if lines[i].rstrip() == lines[0].rstrip():
+            if lines[i].rstrip() == mark:
                 return i + 1
     return 0
 
@@ -197,10 +203,10 @@ def markdown_headings(lines: list[str], skip: set[int]) -> Iterator[tuple[int, i
             paragraph = None
         elif re.match(r" {0,3}([-*_])(\s*\1){2,}\s*$", line):
             paragraph = None
-        elif re.match(r"[\s>|*+<-]|\d+[.)]", line):
+        elif re.match(r" {0,3}(?:[>|<]|(?:[*+-]|\d{1,9}[.)])(?:\s|$))", line):
             paragraph = -1
         elif paragraph is None:
-            paragraph = i
+            paragraph = -1 if re.match(r" {4}|\t", line) else i
 
 
 def rst_headings(lines: list[str]) -> Iterator[tuple[int, int, str]]:
@@ -242,7 +248,7 @@ def blocks(data: bytes, name: str) -> list[Block]:
             i += 1
         end = heads[i][0] if i < len(heads) else len(lines)
         text = "\n".join(lines[n] for n in range(start, end)
-                         if n not in code and not (n < front and update_key(lines[n])))
+                         if n not in code and not (n < max(front, TOP_LINES) and update_key(lines[n])))
         found.append(Block(title, start + 1, end, "".join(raw[start:end]).rstrip("\r\n"),
                            dated or DATE_IN_TEXT.search(text) is not None))
     return found
@@ -257,16 +263,19 @@ def lost_sections(old: list[Block], new: list[Block]) -> list[Block]:
     old_keys, new_keys = keys(old), keys(new)
     counts = Counter(old_keys), Counter(new_keys)
     landmarks = {k for k in old_keys if not k[0] and counts[0][k] == counts[1][k] == 1}
+    places = defaultdict(list)
+    for i, key in enumerate(new_keys):
+        places[key].append(i)
     lost, passed, at = [], set(), 0
     for block, key in zip(old, old_keys):
         if not block.dated:
             passed ^= landmarks & {key}
             continue
-        try:
-            place = new_keys.index(key, at)
-        except ValueError:
+        later = bisect.bisect_left(places[key], at)
+        if later == len(places[key]):
             lost.append(block)
             continue
+        place = places[key][later]
         for other in new_keys[at:place]:
             passed ^= landmarks & {other}
         at = place + 1
@@ -284,12 +293,12 @@ def broken_links(root: str, rel: str, data: bytes, dated: list[Block]) -> list[s
     skip = code_lines(lines, ".md").union(*(range(b.line - 1, b.end) for b in dated))
     rows = []
     for i, line in enumerate(lines):
-        for match in LINK.finditer("" if i in skip else re.sub(r"`[^`]*`", "", line)):
+        for match in LINK.finditer("" if i in skip else CODE_SPAN.sub("", line)):
             target = "".join(filter(None, match.groups()))
-            name = re.split(r"[?#]", target)[0]
+            name = unquote(re.split(r"[?#]", target)[0])
             if not name or re.match(r"/|[A-Za-z][\w+.-]*:", name) or re.search(r"[{}$*]", name):
                 continue
-            path = os.path.normpath(os.path.join(os.path.dirname(rel), unquote(name)))
+            path = os.path.normpath(os.path.join(os.path.dirname(rel), name))
             stem = path[:-5] if path.endswith(".html") else path
             if path.split("/")[0] != ".." and not any(
                     os.path.exists(os.path.join(root, p)) for p in (path, *(stem + e for e in MARKDOWN))):
@@ -398,9 +407,12 @@ def record_reason(rel: str, data: bytes) -> str:
             return f"folder {name}"
     if any(CHANGELOG.fullmatch(name.replace(" ", "-")) for name in names):
         return "changelog or release notes"
-    for line in data.decode("utf-8", "surrogateescape").splitlines()[:20]:
+    kind = os.path.splitext(rel)[1].lower()
+    lines = data.decode("utf-8", "surrogateescape").lstrip("\ufeff").splitlines()
+    code = set() if kind in (".txt", ".rst") else code_lines(lines, kind)
+    for i, line in enumerate(lines[:TOP_LINES]):
         match = KEY_LINE.match(line)
-        if (match and DATE_IN_TEXT.search(match.group(2)) and not update_key(line)
+        if (match and i not in code and DATE_IN_TEXT.search(match.group(2)) and not update_key(line)
                 and RECORD_WORDS.intersection(re.findall("[a-z]+", match.group(1).lower()))):
             return "dated line at the top"
     return ""
@@ -469,8 +481,9 @@ def start(root: str, changed: list[str]) -> int:
         data, why = (b"", "") if big else read(root, rel)
         *folders, name = rel.split("/")
         reason = (f"skip in {CONFIG}" if "skip" in listed
-                  else "licence" if (LICENCE.fullmatch(os.path.splitext(name)[0])
-                                     or {"licenses", "licences"}.intersection(f.lower() for f in folders))
+                  else "licence" if not listed and (
+                      LICENCE.fullmatch(os.path.splitext(name)[0])
+                      or {"licenses", "licences"}.intersection(f.lower() for f in folders))
                   else "over 1 MB" if big else why if data is None
                   else "not plain text" if b"\0" in data else "")
         if reason:
@@ -540,8 +553,11 @@ class Run:
             self.records = {rel: (item["sha"], str(item["reason"])) for rel, item in state["records"].items()}
             if not all(rel in self.living and isinstance(shas, list) and shas for rel, shas in self.log.items()):
                 raise ValueError("written.json does not fit run.json")
-            if any(part in ("", ".", "..") for rel in (*self.living, *self.records) for part in rel.split("/")):
-                raise ValueError("run.json holds a path outside the root")
+            for rel in (*self.living, *self.records):
+                *folders, name = rel.split("/")
+                if name in ("", ".", "..") or not name.lower().endswith(DOC_ENDINGS) or any(
+                        not folder or folder.startswith(".") for folder in folders):
+                    raise ValueError("run.json holds a path that start would not list")
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             raise Stop(f"unusable run {self.path}: {error!r}") from None
         self.old = {}
@@ -552,8 +568,10 @@ class Run:
             self.old[rel] = data
 
     def _json(self, name: str) -> dict:
-        with open(os.path.join(self.path, name), "rb") as f:
-            return json.load(f)
+        data, why = read(self.path, name)
+        if data is None:
+            raise ValueError(f"{name} {why}")
+        return json.loads(data)
 
     def ours(self, rel: str, data: bytes | None) -> bool:
         """Is this the text that start copied, or the last one this run wrote?"""
@@ -586,7 +604,8 @@ def refusal(run: Run, rel: str, want: bytes) -> str:
 
 
 def titles(sections: list[Block]) -> str:
-    return ", ".join(f'"{shown(b.title)}"' for b in sections)
+    more = f" and {len(sections) - 10} more" if len(sections) > 10 else ""
+    return ", ".join(f'"{shown(b.title)}"' for b in sections[:10]) + more
 
 
 def apply(path: str) -> int:
