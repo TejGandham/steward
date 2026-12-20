@@ -21,6 +21,9 @@ OPEN_DENIED = [
     "stdbuf -oL git push", "stdbuf -o L git push", "setsid git push", "xargs git push < args",
     "xargs -n 1 git push", "eval git push", "eval 'git push'", 'eval "cd x && git push"',
     "sudo timeout 60 env A=1 git push",
+    "eval \"echo '$(git push)'\"", 'eval "# $(git push)"', "A=$(git push) eval ls", 'eval ls > "$(git push)"',
+    "eval cat <<E\n$(git push)\nE", "eval '$(git push)'", 'eval "git push origin $(git branch)"',
+    'cat <<"$(x)"\nb\n$(x)\ngit push',
 ]
 NOT_THE_COMMAND = [
     "git pushx", "git status", "echo git push", "git commit -m 'then git push'",

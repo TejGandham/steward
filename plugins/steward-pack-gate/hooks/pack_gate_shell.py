@@ -32,6 +32,7 @@ _WRAPPERS = {
     "timeout": {"-k", "-s", "--kill-after", "--signal"},
     "xargs": {"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"},
 }
+_HEREDOCS = ("heredoc", "heredoc-tabs")
 _GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 
 
@@ -95,7 +96,7 @@ def _parse(text, i, closer):
             word, quoted = (word or "") + text[i + 1:end], True
             i = end + 1
         elif c == '"':
-            part, found, i = _expanded(text, i + 1, '"')
+            part, found, i = _expanded(text, i + 1, '"', expecting in _HEREDOCS)
             word, quoted = (word or "") + part, True
             inner += found
         elif text.startswith("$'", i):
@@ -112,7 +113,7 @@ def _parse(text, i, closer):
                 i += 1
                 continue
             found, end = ([], end) if end else _substitution(text, i)
-            word = (word or "") + text[i:end]
+            word = (word or "") + _stand_in(text[i:end], expecting in _HEREDOCS)
             inner += found
             i = end
         elif c == "#" and word is None:
@@ -160,7 +161,15 @@ def _substitution(text, i):
     return _parse(text, i + 2, ")") if text.startswith("$(", i) else ([], i + 1)
 
 
-def _expanded(text, i, closer):
+def _stand_in(text, keep):
+    """What a word holds for a `$...` or backticks. Of a substitution only an
+    empty one is left: its commands are read already, and `eval` reads the word
+    again. The end word of a here-document is never expanded, so it is kept."""
+    is_substitution = text[0] == "`" or (text.startswith("$(") and not _end_of_arithmetic(text, 0))
+    return "$()" if is_substitution and not keep else text
+
+
+def _expanded(text, i, closer, keep=False):
     """Text in which only `$`, backticks and backslashes are special: its
     plain form, the commands inside it, and the position after `closer`."""
     part, inner = "", []
@@ -174,7 +183,7 @@ def _expanded(text, i, closer):
         elif c in "$`":
             end = _end_of_arithmetic(text, i) if c == "$" else None
             found, end = ([], end) if end else _substitution(text, i)
-            part += text[i:end]
+            part += _stand_in(text[i:end], keep)
             inner += found
             i = end
         else:
@@ -249,16 +258,15 @@ def _cd_folder(words):
 
 
 def _inner(command):
-    """The commands that run inside a command: its substitutions, and the
-    text that it gives to `eval`."""
+    """The groups of commands that run inside a command: its substitutions,
+    and the text that it gives to `eval`."""
     words = _bare(command.words)
     if words[:1] != ["eval"]:
-        return command.inner
+        return [command.inner]
     try:
-        # The words still hold their substitutions, so nothing is read twice.
-        return parse(" ".join(words[1:]))
+        return [command.inner, parse(" ".join(words[1:]))]
     except Unfinished:
-        return command.inner
+        return [command.inner]
 
 
 def resolve(folder, path):
@@ -280,9 +288,10 @@ def folders_and_paths(commands, cwd):
     """Every folder the call moves to, and every path it may name."""
     folders, paths, here = [cwd], [], cwd
     for command in commands:
-        inner_folders, inner_paths = folders_and_paths(_inner(command), here)
-        folders += inner_folders
-        paths += inner_paths
+        for group in _inner(command):
+            inner_folders, inner_paths = folders_and_paths(group, here)
+            folders += inner_folders
+            paths += inner_paths
         target = _cd_folder(_bare(command.words))
         if target:
             here = resolve(here, target)
@@ -322,7 +331,7 @@ def _find(commands, wanted, root, here, only_cd):
         hit = any(_is_command(words, name, root, here) for name in wanted)
         hit = ("alone" if only_cd else "combined") if hit else None
         # A command's own substitutions do not count as run before it.
-        for result in (hit, _find(_inner(command), wanted, root, here, only_cd)):
+        for result in [hit] + [_find(group, wanted, root, here, only_cd) for group in _inner(command)]:
             if result == "combined":
                 return result
             found = found or result

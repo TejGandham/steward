@@ -89,7 +89,7 @@ mkdir -p ~/.claude/steward-pack-gate && echo off > ~/.claude/steward-pack-gate/g
 - It checks agent sessions only: not your own edits and pushes, CI, or merges on a forge.
 - A new session starts from the files as they are. Unreviewed changes from an earlier session are not asked about.
 - A session answers for the folder it runs in and for gated folders that its edits and shell commands name. A folder reached only through a script or a variable is not noticed.
-- `before` does not see a command inside a script, a variable or `bash -c`, and it checks the files as they are now, not the commits that a push sends.
+- `before` does not see a command inside a script, a variable, `bash -c`, `$((...))` or a `case` within `$(...)`. An edit made inside the command's own `$(...)` is not seen either. It checks the files as they are now, not the commits that a push sends.
 - Two sessions in one folder see each other's edits. Both may be asked, a review by either one counts for both, and a `pause` is used up by whichever finishes first.
 - A review counts only on the machine where it was made. It stays valid for 90 days, also when the pack gains a rule.
 - If the script fails, takes longer than 30 seconds or `python3` is missing, the agent goes on. The first look at a session's files reads all gated files: about 0.2 seconds for 1,800 files, and about 8 seconds for 34,000.

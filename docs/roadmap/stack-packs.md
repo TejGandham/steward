@@ -208,7 +208,7 @@ In `hard`, `before` commands stay denied in every case except `accept`. The gate
 - A background shell command that writes after the last turn is not seen.
 - A gated folder that a session reaches only through a script or a variable is not noticed, unless the session runs in it.
 - Two sessions in one folder see each other's edits and may both be asked. A review by either one counts for both, and a `pause` is used up by whichever finishes first.
-- `before` checks the files as they are now, not the commits a push sends. It does not see a command hidden in a script, a variable or `bash -c`, one typed into a shell that is already open, or a tool that is not the shell.
+- `before` checks the files as they are now, not the commits a push sends. It does not see a command hidden in a script, a variable, `bash -c`, `$((...))` or a `case` within `$(...)`, one typed into a shell that is already open, or a tool that is not the shell. `$(...)` in the command's own arguments is allowed, because `git push origin "$(git branch --show-current)"` is common, so an edit made there is not seen.
 - Codex runs a plugin's hooks only after they are trusted in `/hooks`, and again after each update. Until then there is no gate, and `codex exec` gives no warning. The README's install steps end with a test edit that must be blocked.
 - After a block, the prose gate does not check the reply that follows, because it skips every continued turn.
 - Work that changes no file cannot gate. Its packs are guidance.
