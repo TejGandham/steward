@@ -5,6 +5,7 @@ the agent's commands write to.
 Stdlib only, python3.9+.
 """
 
+import functools
 import hashlib
 import json
 import os
@@ -184,24 +185,20 @@ def load_gate(root):
     return Gate(root, data)
 
 
-def find_root(path, _known={}):
+def find_root(path):
     """The nearest folder at or above `path` that has a gate file."""
     try:
-        path = os.path.realpath(path)
+        return _nearest(os.path.realpath(path))
     except (OSError, ValueError):
         return None
-    passed = []
-    while path not in _known:
-        passed.append(path)
-        if os.path.isfile(os.path.join(path, GATE_FILE)):
-            _known[path] = path
-        elif os.path.dirname(path) == path:
-            _known[path] = None
-        else:
-            path = os.path.dirname(path)
-    for folder in passed:
-        _known[folder] = _known[path]
-    return _known[path]
+
+
+@functools.lru_cache(maxsize=None)
+def _nearest(folder):
+    if os.path.isfile(os.path.join(folder, GATE_FILE)):
+        return folder
+    parent = os.path.dirname(folder)
+    return None if parent == folder else _nearest(parent)
 
 
 # ---------------------------------------------------------------------------
