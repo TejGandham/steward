@@ -67,6 +67,15 @@ class OpenFileTests(GateTestCase):
         self.assertEqual(self.bash(self.r, command), "ok")
         self.assertEqual(self.bash(self.r, command.replace("ls", "git push")), "deny")
 
+    def test_text_that_cannot_be_read_needs_its_own_call(self):
+        deep = "git push"
+        for _ in range(1200):
+            deep = "echo $(%s)" % deep
+        for command in ("eval 'git push\n\"'", "eval " * 700 + "git push", deep, "git push '"):
+            with self.subTest(command[:40]):
+                self.assertEqual(self.bash(self.r, command), "deny")
+                self.assertEqual(self.bash(self.r, command.replace("push", "pull")), "ok")
+
     def test_the_message_asks_for_the_review(self):
         self.bash(self.r, "git push")
         self.assertTrue(self.printed("review"))

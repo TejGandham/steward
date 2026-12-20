@@ -259,14 +259,9 @@ def _cd_folder(words):
 
 def _inner(command):
     """The groups of commands that run inside a command: its substitutions,
-    and the text that it gives to `eval`."""
+    and the text that it gives to `eval`. Raises Unfinished."""
     words = _bare(command.words)
-    if words[:1] != ["eval"]:
-        return [command.inner]
-    try:
-        return [command.inner, parse(" ".join(words[1:]))]
-    except Unfinished:
-        return [command.inner]
+    return [command.inner] + ([parse(" ".join(words[1:]))] if words[:1] == ["eval"] else [])
 
 
 def resolve(folder, path):
@@ -288,7 +283,11 @@ def folders_and_paths(commands, cwd):
     """Every folder the call moves to, and every path it may name."""
     folders, paths, here = [cwd], [], cwd
     for command in commands:
-        for group in _inner(command):
+        try:
+            groups = _inner(command)
+        except Unfinished:
+            groups = [command.inner]
+        for group in groups:
             inner_folders, inner_paths = folders_and_paths(group, here)
             folders += inner_folders
             paths += inner_paths
@@ -308,20 +307,20 @@ def folders_and_paths(commands, cwd):
 
 def find_before(text, names, root, cwd):
     """"alone" when the call runs one of the named commands with at most a
-    `cd` in front, "combined" when something else runs first, else None."""
+    `cd` in front, "combined" when something else runs first or when the text
+    names one and cannot be read, else None."""
     if not names:
         return None
-    try:
-        commands = parse(text)
-    except Unfinished:
-        return "combined" if any(name in text for name in names) else None
     wanted = []
     for name in names:
         try:
             wanted.append(_bare(shlex.split(name)) or name.split())
         except ValueError:
             wanted.append(name.split())
-    return _find(commands, wanted, root, cwd, True)
+    try:
+        return _find(parse(text), wanted, root, cwd, True)
+    except (Unfinished, RecursionError):
+        return "combined" if any(name in text for name in names) else None
 
 
 def _find(commands, wanted, root, here, only_cd):
