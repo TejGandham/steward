@@ -7,7 +7,7 @@ Status: the operator asked for both ports on 2026-12-20. Reviewed by a panel of 
 - **doc-gardner** corrects documentation that no longer matches the code. It never rewrites a record of what was true, decided or planned at a certain time.
 - **kaizen** turns repeated `PACK-OVERRIDE(<id>): <reason>` markers into better stack packs. It adds rules. It never changes, removes or loosens one; it proposes that to the operator.
 
-Both rest on one idea: **the agent judges, and a script does the writing.** The script refuses what must not happen, so a forgotten step leaves the repo unchanged.
+Both rest on one idea: **the agent judges, and a script does the writing.** The script refuses what must not happen, so a forgotten step leaves the repo unchanged. It also notices when somebody wrote past it.
 
 ## Shape
 
@@ -29,7 +29,7 @@ Both rest on one idea: **the agent judges, and a script does the writing.** The 
 
 ### The run
 
-1. The main thread runs `doc_gardner.py start <root> [--changed <file>...]`. It copies the living docs to `.steward/doc-gardner/<run>/new/`, keeps a second copy in `old/`, and prints the living docs, the records with the reason for each, and the changed files.
+1. The main thread runs `doc_gardner.py start <root> [--changed <file>...]`. It copies the living docs to `.steward/doc-gardner/<run>/new/`, keeps a second copy in `old/`, notes the hash of every record and dated section, and prints the living docs, the records with the reason for each, and the changed files.
 2. The gardner reads the code and corrects **the copies in `new/`**. It does not touch the real docs.
 3. The main thread runs `doc_gardner.py apply <run>`. For each changed copy the script writes the real doc, or refuses and says why. It prints the diff of what it wrote.
 4. The gardner mends a refused copy once. What is refused again goes into the report.
@@ -41,7 +41,9 @@ Both rest on one idea: **the agent judges, and a script does the writing.** The 
 - the real doc is not the one that `start` copied or that this run wrote, because then somebody else changed it;
 - it is new, empty or a link, or it lies outside the root.
 
-`apply` can run again after a mend. Its closing lines name the run, the files written, the files refused, docs that changed outside the run, and how many records were held back, by reason. `undo <run>` puts the old text back, under the same rule: only where the doc is still the one that this run wrote.
+**`apply` fails when a record or a dated section changed on disk since `start`**, and names it: somebody edited the real doc by hand. It does this even when no copy changed. The gardner then says in the report what changed; it does not put the text back, because the edit may be the operator's.
+
+`apply` can run again after a mend. Its closing lines name the run, the files written, the files refused, other docs that changed outside the run, and how many records were held back, by reason. `undo <run>` puts the old text back, under the same rule: only where the doc is still the one that this run wrote.
 
 The run folder is inside the work tree because some sandboxes allow writes only there. It carries a `.gitignore` with `*`. `start` removes run folders older than seven days. When `start` fails, the skill stops and edits nothing.
 
@@ -87,7 +89,7 @@ Everything else is reported and not edited: speculation, repetition, a pointer t
 
 ### The evidence
 
-`kaizen.py overrides <root> [--pack <SKILL.md>]...` lists the markers, grouped by rule.
+`kaizen.py start <root> [--pack <SKILL.md>]...` comes first in every run. It copies the repo's packs to `.steward/kaizen/<run>/`, a folder like doc-gardner's, and lists the markers, grouped by rule.
 
 - **Where:** the files git tracks or would track, or a walk of the folder. A marker counts in a comment. In a prose file only an HTML comment counts, because prose explains the marker. Packs themselves do not count.
 - **Not evidence:** a placeholder such as `<reason>`, an empty reason, or an id that is not `<prefix>.<n>`. They are listed apart with their place.
@@ -114,13 +116,15 @@ The operator can also hand kaizen a lesson directly. Then it needs no markers: i
 
 ### Adding a rule
 
-`kaizen.py add <root> <pack> "<rule>"` is the only write.
+`kaizen.py add <run> <pack> "<rule>"` is the only write to a pack.
 
 - It appends one line to the `Review checklist` of every copy of that pack in the repo, and changes no other byte.
 - It finds the repo's packs in the harnesses' project skill folders. A pack elsewhere in the repo is named with its path.
 - It gives the next number after every id of that prefix in the pack, in `retired-rules.txt`, in the markers, and in the pack's git history, so an id never comes back.
 - It refuses: a pack outside the repo, copies that differ, a file that breaks the pack contract in `stack-packs.md` or would grow past 3,500 bytes, text of more than one line, and text that names another rule's id.
 - It prints the line and the files. Taking the line out again is the undo.
+
+`kaizen.py check <run>` ends the run. It fails, and names the pack and the rule, when anything in the repo's packs differs from the copy except lines that `add` wrote: a rule that was changed or removed, a narrower `Applies when`, another description.
 
 The report shows the evidence, the grouping, what was added, and the proposals as text to paste.
 
@@ -132,13 +136,14 @@ The report shows the evidence, the grouping, what was added, and the proposals a
 ## Not covered
 
 - Neither proves that its judgement is right. The operator reviews the diff.
-- An agent can ignore the skill and edit a real doc or a pack by hand. `apply` lists docs that changed outside the run.
+- An agent can ignore the skill and edit a real doc or a pack by hand. `apply` and `check` notice it when they run; nothing forces an agent to run them.
 - doc-gardner does not run the code, and does not read docs outside the repo.
 - kaizen does not read the reviews that a gate recorded, because plugins do not read each other's files.
 
 ## Tests
 
 - Unit tests for both scripts, with and without git.
-- doc-gardner: the case from hatch's bug report. A dated research note, and a dated section in a living doc, each with a "not yet" that has landed, stay byte for byte, while the sentence beside them is corrected. The operator's edit during a run survives.
-- kaizen: the five cases from hatch's findings (placeholder ids, prose files, generated copies, wrong attribution, weakened rule text), and a rule that permits what another forbids.
+- doc-gardner: the case from hatch's bug report. A dated research note, and a dated section in a living doc, each with a "not yet" that has landed, stay byte for byte, while the sentence beside them is corrected. The test edits the real file directly, the way the old gardner did, and expects `apply` to fail and to name it; it also edits a dated section in a copy and expects a refusal. The operator's edit during a run survives.
+- kaizen: the five cases from hatch's findings (placeholder ids, prose files, generated copies, wrong attribution, weakened rule text). The last one edits a pack by hand and expects `check` to fail and to name the rule.
+- The skill's wording, in a real session: markers that ask for a looser rule lead to a proposal and not to an added rule.
 - Both skills in real sessions on all four harnesses.
