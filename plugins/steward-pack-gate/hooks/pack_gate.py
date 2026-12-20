@@ -249,7 +249,7 @@ def pre_tool(call):
         session = STORE.load(call.session_id, gate.root)
         found = session.find_open(gate, session.look(gate), STORE)
         findings += [Finding(session, pack, paths) for pack, paths in found.items()]
-    return deny(review_request(findings, "this command runs")) if findings else None
+    return deny(review_request(findings, "this command runs") + ignored()) if findings else None
 
 
 def named_paths(call, tool_input, text):
@@ -267,6 +267,14 @@ def named_paths(call, tool_input, text):
             paths += [shell.resolve(folder, path) for path in PATCH_PATH_RE.findall(tool_input[key])
                       for folder in folders]
     return folders + paths
+
+
+def ignored():
+    """One paragraph about inbox files that did not count, or nothing."""
+    if not STORE.ignored:
+        return ""
+    return ("\n\nIgnored in .steward/inbox: %s. They came with the repo, or your shell uses another state folder "
+            "than the hooks (XDG_STATE_HOME)." % ", ".join(STORE.ignored[:5]))
 
 
 def deny(reason):
@@ -332,7 +340,7 @@ def stop(call):
         parts = ["%s: %s\nUntil it is fixed, its folder is not gated. Fix it, or tell the operator."
                  % (NAME, str(error)[:1000]) for _, error in new_invalid[:2]]
         if to_ask:
-            parts.append(review_request([f for _, f in to_ask], "you finish this turn", to_ask[0][0].root))
+            parts.append(review_request([f for _, f in to_ask], "you finish this turn", to_ask[0][0].root) + ignored())
         return {"decision": "block", "reason": "\n\n".join(parts)}
     lines = [let_through(findings, why, files.find_root(call.cwd))] if findings else []
     lines += ["%s: %s" % (NAME, text[:1000]) for text in invalid[:2]]
@@ -512,7 +520,7 @@ def cmd_record(arguments):
             raise Refused(problem)
         ticket = os.path.join(root, files.INBOX, name)
         if files.OWN_NAMES["inbox"].match(name) and files.is_regular(ticket):
-            data = STORE.read_post(root, ticket)
+            data = STORE.read_post(ticket)
     if not data:
         raise Refused("%s is not a ticket, or it is used or expired; run `review` again" % quote(arguments[0]))
     try:

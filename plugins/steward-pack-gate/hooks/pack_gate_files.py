@@ -113,26 +113,38 @@ class InvalidGate(ValueError):
         self.version = version
 
 
-def _names(pattern):
-    """The folder names of a pattern. A trailing slash means everything below."""
-    pattern = re.sub(r"^!?(\./|/)*", "", pattern)
-    return (pattern + "**" if pattern.endswith("/") else pattern).split("/")
+# Two stars next to something else in the same name.
+INSIDE_RE = re.compile(r"(?<=[^/])\*\*|\*\*(?=[^/])")
+
+
+def _clean(pattern):
+    pattern = re.sub(r"^!?(\./|/)*", "", re.sub(r"\*{3,}", "**", pattern))
+    return pattern + "**" if pattern.endswith("/") else pattern
+
+
+def _globs(pattern):
+    """The globs that a pattern stands for. Two stars inside a name cross
+    folders too, so a**b means a*b or a*/**/*b."""
+    plain = [_clean(pattern)]
+    while INSIDE_RE.search(plain[0]):
+        plain = [INSIDE_RE.sub(new, p, count=1) for p in plain for new in ("*", "*/**/*")]
+    return [Glob(p.split("/")) for p in plain]
 
 
 class Glob:
     """One pattern, matched name by name. One regular expression for the whole
     path would take exponential time when wildcards repeat."""
 
-    def __init__(self, pattern):
-        names = _names(pattern)
+    def __init__(self, names):
         if names[-1] == "**":
-            names.append("*")
+            names = names + ["*"]
+        self._fixed = [name for name in names if "*" not in name and "?" not in name]
         self._parts = [None if name == "**" else re.compile(fnmatch.translate(name.replace("[", "[[]"))).match
                        for name in names]
 
     def match(self, names):
-        if not self._parts[-1](names[-1]):
-            return False
+        if not self._parts[-1](names[-1]) or any(name not in names for name in self._fixed):
+            return False  # most paths end here, which keeps a large tree fast
         at = {0}  # how many names the parts so far can have used up
         for part in self._parts:
             if part is None:
@@ -149,8 +161,8 @@ class Patterns:
 
     def __init__(self, files):
         self.files = files
-        self._match = [Glob(f) for f in files if f[0] != "!"]
-        self._exclude = [Glob(f) for f in files if f[0] == "!"]
+        self._match = [g for f in files if f[0] != "!" for g in _globs(f)]
+        self._exclude = [g for f in files if f[0] == "!" for g in _globs(f)]
 
     def match(self, path):
         names = path.split("/")
@@ -206,9 +218,9 @@ def _problem(data):
         files = pack.get("files")
         if not _is_text_list(files) or "!" in files or all(f[0] == "!" for f in files):
             return where + '"files" must be a list of patterns, with at least one that does not start with "!"'
-        wrong = next((f for f in files if any("**" in name and name != "**" for name in _names(f))), None)
+        wrong = next((f for f in files if len(INSIDE_RE.findall(_clean(f))) > 4), None)
         if wrong:
-            return where + '** must be a whole folder name, as in src/**/*.py, and is not in %s' % _shown(wrong)
+            return where + "** stands more than four times inside a name in %s" % _shown(wrong)
     if "before" in data and not _is_text_list(data["before"]):
         return '"before" must be a list of commands'
     return None
@@ -393,15 +405,22 @@ class Store:
         self.sessions = os.path.join(self.folder, "sessions")
         self.settled = os.path.join(self.folder, "settled")
         self.key_file = os.path.join(self.folder, "key")
+        self.ignored = []  # names of inbox files without a valid signature
 
     # -- the key that marks inbox files as this machine's own
 
     def make_key(self):
-        try:
-            self._key()
-        except NoKey:
-            # Only a damaged key is replaced: of two first sessions, one key wins.
-            write_text(self.key_file, secrets.token_hex(32), replace=os.path.exists(self.key_file))
+        # First without replacing, so that of two first sessions one key wins.
+        # What is then still no key is damaged.
+        for replace in (False, True):
+            try:
+                self._key()
+                return
+            except NoKey:
+                try:
+                    write_text(self.key_file, secrets.token_hex(32), replace=replace)
+                except OSError:
+                    return  # the commands will say that there is no key
 
     def _key(self):
         try:
@@ -414,29 +433,29 @@ class Store:
             raise NoKey("%s is damaged: the next session makes a new one" % self.key_file)
         return key.encode()
 
-    def _mac(self, root, name, data):
-        """The proof that a command on this machine wrote this file for this
-        folder. A file that came with the repo cannot have it."""
-        text = json.dumps([root, name, data])
+    def _mac(self, name, data):
+        """The proof that a command on this machine wrote this file. A file that
+        came with the repo cannot have it."""
+        text = json.dumps([name, data])
         return hmac.new(self._key(), text.encode(), hashlib.sha256).hexdigest()
 
     def post(self, root, name, data):
         """Write a signed file to the inbox."""
         data = json.dumps(data)
-        return put_in_inbox(root, name, json.dumps({"data": data, "mac": self._mac(root, name, data)}) + "\n")
+        return put_in_inbox(root, name, json.dumps({"data": data, "mac": self._mac(name, data)}) + "\n")
 
-    def read_post(self, root, path):
+    def read_post(self, path):
         """The content of an inbox file that `post` wrote, or {}."""
-        post = read_json(path)
+        post, name = read_json(path), os.path.basename(path)
         data, mac = post.get("data"), post.get("mac")
-        if not isinstance(data, str) or not isinstance(mac, str):
-            return {}
         try:
-            good = hmac.compare_digest(mac.encode("utf-8", "replace"),
-                                       self._mac(root, os.path.basename(path), data).encode())
+            if isinstance(data, str) and isinstance(mac, str) and hmac.compare_digest(
+                    mac.encode("utf-8", "replace"), self._mac(name, data).encode()):
+                return json.loads(data)
         except NoKey:
-            return {}
-        return json.loads(data) if good else {}
+            pass
+        self.ignored.append(name)
+        return {}
 
     # -- sessions
 
@@ -468,7 +487,6 @@ class Store:
     def load(self, session_id, root):
         """The session's state for a folder. The first call stores the files
         as they are; it never replaces what another call has stored."""
-        self.make_key()
         path = self.session_path(session_id, root)
         session = self._read(path, root)
         if session:
@@ -509,11 +527,12 @@ class Store:
         """Move reviewed and accepted versions out of the inbox."""
         if inbox_problem(root):
             return
+        self.make_key()
         own = own_files(os.path.join(root, INBOX), "inbox")
         for path in own:
             if not os.path.basename(path).startswith(("record-", "accept-")):
                 continue
-            data = self.read_post(root, path)
+            data = self.read_post(path)
             files = data.get("files")
             if isinstance(data.get("pack"), str) and isinstance(files, dict):
                 for file, sha in files.items():
@@ -529,7 +548,7 @@ class Store:
         reasons = []
         for path in [] if inbox_problem(root) else own_files(os.path.join(root, INBOX), "inbox"):
             if os.path.basename(path).startswith("pause-"):
-                reason = self.read_post(root, path).get("reason")
+                reason = self.read_post(path).get("reason")
                 if remove(path) and isinstance(reason, str):
                     reasons.append(reason)
         return reasons

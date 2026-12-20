@@ -4,7 +4,6 @@ files that this plugin's commands wrote on this machine count."""
 import hashlib
 import json
 import os
-import shutil
 import stat
 import sys
 import time
@@ -63,15 +62,61 @@ class ForeignInboxTests(GateTestCase):
         self.write(self.r, "app.py", "a = 3\n")
         self.assertEqual(self.stop(self.r), "block")
 
-    def test_an_acceptance_counts_only_where_it_was_made(self):
-        other = self.repo("other")
-        self.write(other, "app.py", "a = 5\n")
-        self.write(self.r, "app.py", "a = 5\n")
-        self.accept(other, "app.py")
-        name = [n for n in os.listdir(other + "/.steward/inbox") if n.startswith("accept")][0]
-        shutil.copy(other + "/.steward/inbox/" + name, self.inbox if os.path.isdir(self.inbox)
-                    else os.makedirs(self.inbox) or self.inbox)
+    def test_a_renamed_file_does_not_count(self):
+        self.accept(self.r, "app.py")
+        os.rename(self.own("accept")[0], self.inbox + "accept-000000000009.json")
         self.assertEqual(self.stop(self.r), "block")
+
+    def test_every_machine_has_its_own_key(self):
+        other = dict(self.env, XDG_STATE_HOME=self.tmp + "/state2")
+        self.raw_hook(self.r, "session-start", source="startup", env=other)
+        with open(self.state + "/key", encoding="utf-8") as a, open(
+                self.tmp + "/state2/steward-pack-gate/key", encoding="utf-8") as b:
+            self.assertNotEqual(a.read(), b.read())
+        self.ok(self.run_script("accept", PACK, "x", "app.py", cwd=self.r, env=other))
+        name = os.path.basename(self.own("accept")[0])
+        self.assertEqual(self.stop(self.r), "block")
+        self.assertIn(name, self.message)
+        self.assertIn("XDG_STATE_HOME", self.message)
+        self.assertEqual(self.bash(self.r, "git push"), "deny")
+        self.assertNotIn("Ignored", self.message)
+
+    def test_a_before_command_names_what_it_ignored(self):
+        self.put("accept-000000000001.json", pack=PACK, accepted="x", files={"app.py": SHA})
+        self.assertEqual(self.bash(self.r, "git push"), "deny")
+        self.assertIn("accept-000000000001.json", self.message)
+
+    def test_a_lost_key_comes_back_with_the_next_hook(self):
+        self.accept(self.r, "app.py")
+        os.remove(self.state + "/key")
+        self.assertEqual(self.bash(self.r, "ls"), "ok")
+        self.assertEqual(self.own("accept"), [])
+        self.accept(self.r, "app.py")
+        self.assertEqual(self.bash(self.r, "git push"), "ok")
+
+    def test_first_sessions_at_the_same_time_agree_on_one_key(self):
+        os.remove(self.state + "/key")
+        store = files.Store(self.env)
+        read, seen = store._key, []
+
+        def slow():
+            """The other session writes its key right after this one found none."""
+            try:
+                return read()
+            except files.NoKey:
+                if not seen:
+                    seen.append(self.write(self.state, "key", "a" * 64))
+                raise
+        store._key = slow
+        store.make_key()
+        self.assertEqual(read(), b"a" * 64)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root can write everywhere")
+    def test_a_state_folder_that_cannot_be_written(self):
+        os.remove(self.state + "/key")
+        os.chmod(self.state, 0o500)
+        self.addCleanup(os.chmod, self.state, 0o700)
+        self.assertEqual(self.bash(self.r, "git push"), "deny")
 
     def test_content_that_cannot_be_read_is_dropped(self):
         for depth in (500, 950, 990, 1000, 5000, 200000):
@@ -119,7 +164,9 @@ class PatternTests(unittest.TestCase):
                 ("src/**/t/*.py", "src/t/a.py", "src/t/b/a.py"), ("src/**/t/*.py", "src/x/y/t/a.py", "t/a.py"),
                 ("src/", "src/a/b", "src"), ("/src/**", "src/a", "lib/src/a"), ("**/b", "a/b", "b/a"),
                 ("./a?.py", "ab.py", "a/.py"), ("a[1].py", "a[1].py", "a1.py"), ("*a*b.py", "xaxb.py", "xbxa.py"),
-                ("a\nb", "a\nb", "a")):
+                ("a\nb", "a\nb", "a"), ("src/*", "src/a", "src/a/b"), ("src/**.py", "src/a/b.py", "a/src/b.py"),
+                ("src/**.py", "src/b.py", "src/b/py"), ("**.py", "a/b/c.py", "a.pyc"), ("src**", "src2/a/b", "a/src"),
+                ("**foo**", "a/xfoox/b", "a/fo/o"), ("a**b/c", "ax/y/zb/c", "ax/y/z/c")):
             self.assertTrue(files.Patterns([pattern]).match(yes), (pattern, yes))
             self.assertFalse(files.Patterns([pattern]).match(no), (pattern, no))
         self.assertFalse(files.Patterns(["**/*.py", "!vendor/**"]).match("vendor/a.py"))
@@ -132,7 +179,8 @@ class PatternTests(unittest.TestCase):
             files.Patterns([pattern]).match(path)
         self.assertLess(time.perf_counter() - begin, 1)
 
-    def test_two_stars_inside_a_name_are_refused(self):
-        for pattern in ("src/**.py", "a**/b.py", "***/a.py", "!x**"):
-            self.assertIn("whole folder name", files._problem(
-                {"mode": "hard", "packs": {PACK: {"files": ["*.py", pattern]}}}))
+    def test_many_double_stars_inside_names_are_refused(self):
+        def problem(pattern):
+            return files._problem({"mode": "hard", "packs": {PACK: {"files": ["*.py", pattern]}}})
+        self.assertIn("more than four times", problem("!a**" * 5 + "b"))
+        self.assertIsNone(problem("a**" * 4 + "b"))

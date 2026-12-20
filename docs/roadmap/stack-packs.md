@@ -137,7 +137,7 @@ Install the plugin, then add `.steward/pack-gate.json` to the repo:
 ```
 
 - `mode`: `soft` asks once for each new version of the files, and never denies a command. `hard` asks at the end of every turn until the files are settled, within the limit below, and denies the `before` commands until then.
-- `packs`: which packs gate, and for which files. A pack not listed never gates. A pack name has at most 64 characters, because the gate repeats it to the agent. `**/` matches any depth including none, and `!` excludes. `.steward/`, `.git/` and common dependency folders never match. Exclude generated files here.
+- `packs`: which packs gate, and for which files. A pack not listed never gates. A pack name has at most 64 characters, because the gate repeats it to the agent. `*` stays within one folder name, `**` crosses folders (`**/` matches any depth including none), and `!` excludes. `.steward/`, `.git/` and common dependency folders never match. Exclude generated files here.
 - `before` (optional): commands that must not run while a gated change is unreviewed. This is where a repo names its own point of no return, with git or without.
 
 - No file means no gate. `<config>/steward-pack-gate/gate` containing `off` switches the gate off on one machine, and `STEWARD_PACK_GATE=off` is the fallback, as with the other steward gates.
@@ -192,8 +192,8 @@ In `hard`, `before` commands stay denied in every case except `accept`. The gate
 ### Where things are stored
 
 - The hooks write fingerprints and settled versions to `${XDG_STATE_HOME:-~/.local/state}/steward-pack-gate/`, one small file per settled version, so that sessions do not overwrite each other.
-- The agent's commands may run in a sandbox that allows writes only in the work tree. They write to `.steward/inbox/`, which carries its own ignore file. The next hook call moves the result out. The gate uses the inbox only when `.steward` and `.steward/inbox` are real folders, and it deletes only files that it made itself, so a repo cannot point it at other files.
-- The hooks make a random key in the state folder, and the commands sign every ticket, record, `pause` and `accept` with it, together with the folder and the file name. A hook ignores an inbox file without a valid signature. Otherwise a pull request could bring the acceptance of its own change along. The key does not stop the agent itself, which can read it.
+- The agent's commands may run in a sandbox that allows writes only in the work tree. They write to `.steward/inbox/`, which carries its own ignore file. The next hook call moves the result out. The gate uses the inbox only when `.steward` and `.steward/inbox` are real folders, and it deletes only files whose names it uses itself, so a repo cannot point it at other files.
+- The hooks make a random key in the state folder, and the commands sign every ticket, record, `pause` and `accept` with it, together with the file name. A hook drops an inbox file without a valid signature, and the next request for a review names it. Otherwise a pull request could bring the acceptance of its own change along. The key does not stop the agent itself, which can read it.
 - Nothing is committed, so a review counts only on the machine where it was made. Deviations stay visible in the code as `PACK-OVERRIDE` markers.
 
 ### When something is wrong
