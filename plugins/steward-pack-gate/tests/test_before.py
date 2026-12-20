@@ -1,9 +1,13 @@
 """Commands that the gate file names in `before`."""
 
 import os
+import sys
 import unittest
 
-from helpers import GateTestCase
+from helpers import SCRIPT, GateTestCase
+
+sys.path.insert(0, os.path.dirname(SCRIPT))
+import pack_gate_shell as shell  # noqa: E402
 
 OPEN_DENIED = [
     "git push", "git push origin main", "cd x && git push", "git -C . push", "git -c a=b push",
@@ -75,6 +79,13 @@ class OpenFileTests(GateTestCase):
             with self.subTest(command[:40]):
                 self.assertEqual(self.bash(self.r, command), "deny")
                 self.assertEqual(self.bash(self.r, command.replace("push", "pull")), "ok")
+
+    def test_text_that_cannot_be_read_hides_no_command(self):
+        names = ["git push", "./deploy.sh"]
+        for tail in ("\neval \"'\"", "\n'", "\n" + "eval " * 1100 + "ls"):
+            for command in OPEN_DENIED + COMBINED if len(tail) < 20 else ["git -C . push", "bash deploy.sh"]:
+                with self.subTest(command, tail=tail[:10]):
+                    self.assertEqual(shell.find_before(command + tail, names, self.r, self.r), "combined")
 
     def test_the_message_asks_for_the_review(self):
         self.bash(self.r, "git push")

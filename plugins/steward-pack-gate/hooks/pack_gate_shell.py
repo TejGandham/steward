@@ -307,8 +307,8 @@ def folders_and_paths(commands, cwd):
 
 def find_before(text, names, root, cwd):
     """"alone" when the call runs one of the named commands with at most a
-    `cd` in front, "combined" when something else runs first or when the text
-    names one and cannot be read, else None."""
+    `cd` in front, "combined" when something else runs first, else None. Text
+    that cannot be read is "combined" when it holds every word of a name."""
     if not names:
         return None
     wanted = []
@@ -320,7 +320,8 @@ def find_before(text, names, root, cwd):
     try:
         return _find(parse(text), wanted, root, cwd, True)
     except (Unfinished, RecursionError):
-        return "combined" if any(name in text for name in names) else None
+        held = any(all(os.path.basename(word) in text for word in name) for name in wanted)
+        return "combined" if held else None
 
 
 def _find(commands, wanted, root, here, only_cd):

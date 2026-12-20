@@ -165,6 +165,8 @@ A version is settled when it was reviewed or accepted. The gate stores pack and 
 - Word by word, at the start of each command in the shell call. Commands inside `$(...)` and backticks count too, also within double quotes. Text in single quotes and in quoted here-documents does not.
 - `NAME=value` and commands that only run another command are skipped: `env`, `sudo`, `time`, `timeout`, `nice`, `nohup`, `exec`, `command`, `setsid`, `stdbuf`, `xargs`, `eval`, `bash`, `sh`. So are git's `-C` and `-c`.
 - The command needs a shell call of its own, with at most a `cd` before it. The hook runs before the call and cannot see an edit made inside it. Otherwise it is denied with that instruction, even when nothing is open.
+- A call that cannot be read, for example because a quote is never closed, is denied the same way when it holds all the words of a `before` command.
+- The matching catches what an agent writes in normal work. It is not a security boundary: a command written to get past it will.
 
 ### The review
 
