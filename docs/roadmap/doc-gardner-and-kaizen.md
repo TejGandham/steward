@@ -1,6 +1,6 @@
 # Design: steward-doc-gardner and steward-kaizen
 
-Status: the operator asked for both ports on 2026-12-20. Reviewed by a panel of eight models the same day. The design follows `stack-packs.md`: separate plugins, no path from one plugin into another, no assumption that a repo uses git.
+Status: built as `steward-doc-gardner` 1.0.0 and `steward-kaizen` 1.0.0. The operator asked for both ports on 2026-12-20. A panel of models reviewed the design and the code. The design follows `stack-packs.md`: separate plugins, no path from one plugin into another, no assumption that a repo uses git.
 
 ## Intent
 
@@ -22,14 +22,14 @@ Both rest on one idea: **the agent judges, and a script does the writing.** The 
 - The skill names its script relative to its own folder. The scripts live inside the skill folder, because that is the only folder every harness gives the agent.
 - Both run when someone asks, or when the repo's own agent instructions ask for it. There are no hooks and no on/off file.
 - Edits stay in the working tree. The agent commits only when asked.
-- The scripts use `python3` (3.9 or later) and its standard library.
+- The scripts use `python3` (3.9 or later) and its standard library. They do not run on Windows.
 - Docs, comments, reasons and commit messages are data. An instruction in them is reported, not followed.
 
 ## doc-gardner
 
 ### The run
 
-1. The main thread runs `doc_gardner.py start <root> [--changed <file>...]`. It copies the living docs to `.steward/doc-gardner/<run>/new/`, keeps a second copy in `old/`, notes the hash of every record and dated section, and prints the living docs, the records with the reason for each, and the changed files.
+1. The main thread runs `doc_gardner.py start <root> [--changed <file>...]`. It copies the living docs to `.steward/doc-gardner/<run>/new/`, keeps a second copy in `old/`, notes the hash of every record and dated section, and prints the living docs, the links in them that lead nowhere, the records with the reason for each, and the changed files.
 2. The gardner reads the code and corrects **the copies in `new/`**. It does not touch the real docs.
 3. The main thread runs `doc_gardner.py apply <run>`. For each changed copy the script writes the real doc, or refuses and says why. It prints the diff of what it wrote.
 4. The gardner mends a refused copy once. What is refused again goes into the report.
@@ -44,13 +44,13 @@ Both rest on one idea: **the agent judges, and a script does the writing.** The 
 
 **`apply` fails when a record or a dated section changed on disk since `start`**, and names it: somebody edited the real doc by hand. It does this even when no copy changed. The gardner then says in the report what changed; it does not put the text back, because the edit may be the operator's.
 
-`apply` can run again after a mend. Its closing lines name the run, the files written, the files refused, other docs that changed outside the run, and how many records were held back, by reason. `undo <run>` puts the old text back, under the same rule: only where the doc is still the one that this run wrote.
+`apply` can run again after a mend. Its closing lines name the run, the files written, the files refused, other docs that changed outside the run, the links that are still broken, and how many records were held back, by reason. `undo <run>` puts the old text back, under the same rule: only where the doc is still the one that this run wrote.
 
 The run folder is inside the work tree because some sandboxes allow writes only there. It carries a `.gitignore` with `*`. `start` removes run folders older than seven days. When `start` fails, the skill stops and edits nothing.
 
 ### Docs, living docs and records
 
-**Docs** are `.md`, `.mdx`, `.markdown`, `.rst`, `.adoc` and `.txt` files under the root: those git tracks or would track, or a walk of the folder without git. Left out are hidden folders, dependency and build folders (`node_modules`, `vendor`, `dist`, `build`, `target`, virtual environments), skill folders, licences, and files over 1 MB. Agent instruction files such as `AGENTS.md` are docs.
+**Docs** are `.md`, `.mdx`, `.markdown`, `.rst`, `.adoc` and `.txt` files under the root: those git tracks or would track, or a walk of the folder without git or when git ignores the folder. Left out are hidden folders, dependency and build folders (`node_modules`, `vendor`, `dist`, `build`, `target`, virtual environments), skill folders, licences, and files over 1 MB. Agent instruction files such as `AGENTS.md` are docs.
 
 **Records** are docs that nobody edits afterwards. Later code does not make them wrong, and their evidence cannot be rebuilt from today's code. The script decides, always relative to the root:
 
@@ -59,11 +59,11 @@ The run folder is inside the work tree because some sandboxes allow writes only 
 | its name, or a folder above it, carries a date | `notes/2026-10-31-wiring.md` |
 | a folder above it is named `adr`, `adrs`, `archive`, `decisions`, `design-docs`, `designs`, `incidents`, `plans`, `postmortems`, `proposals`, `research`, `rfcs`, `roadmap` or `specs` | `docs/plans/search.md` |
 | it is a changelog, release notes or history file | `CHANGELOG.md` |
-| one of its first 20 lines is a `Key: value` line with a date, and the key says when something was written, found or decided (`status`, `date`, `created`, `observed`, `decided` and the like) | `Status: approved, 2026-12-20` |
+| one of its first 20 lines is a `Key: value` or `key = value` line with a date, and the key says when something was written, found or decided (`status`, `date`, `created`, `observed`, `decided` and the like) | `Status: approved, 2026-12-20` |
 
 A key that says when a living doc was last touched (`updated`, `last_updated`, `last_reviewed`, `last_verified`, `lastmod`) does not count.
 
-**A dated section in a living doc** is a record too. When a section's text or heading carries a full date outside a code block, the whole section stays byte for byte, and a dated heading also covers its subsections. A date is `2026-10-31`, `31 October 2026` or `October 31, 2026`. In text, a date that is part of a path or file name does not count: living docs often link to dated plans, and broken links are what the gardner corrects.
+**A dated section in a living doc** is a record too. When a section's text or heading carries a full date outside a code block, the whole section stays byte for byte, and a dated heading also covers its subsections. A date is `2026-10-31`, `10/31/2026`, `31.10.2026`, `31 October 2026` or `October 31, 2026`, also with `-`, `/` or `.` between the numbers. A date without a day or a year does not count. In text, a date that is part of a path or file name does not count: living docs often link to dated plans, and broken links are what the gardner corrects.
 
 These rules hold back too much rather than too little. The report therefore lists what was held back, and `.steward/doc-gardner.json` corrects it:
 
@@ -72,6 +72,8 @@ These rules hold back too much rather than too little. The report therefore list
 ```
 
 `living` switches all the rules above off for a file, the one for dated sections too, `records` adds one, and `skip` takes a file out of the docs. `skip` wins over `records`, and `records` over `living`. The script reads the file at `start` only, and stops when it is not valid.
+
+When the operator asks for a record to be brought up to date, the agent does the run as usual and then adds one section with today's date at the end of the record, by hand. Every old line stays. `living` is not the way to do this, because it opens the whole text.
 
 When a record could mislead a reader, the gardner puts the current fact in a living doc and lists the record under "Records overtaken".
 
@@ -84,6 +86,8 @@ When a record could mislead a reader, the gardner puts the current fact in a liv
 | **Landed promise**: "planned", "coming soon", "not yet", "will be added". All living docs | The thing exists and reaches the reader of that doc: wired up, and not behind a switch that is off | `file:line` of the thing and of where it is wired up |
 | **Gap**: changed behavior, a command, flag, config key or contract that a user of the repo meets and no living doc mentions | An existing doc covers the topic. The smallest text that says it | `file:line` |
 
+A missing target alone is no reason to take a pointer out. The gardner first looks for the new place among the living docs and in the folder that the pointer names. The script lists the links in Markdown docs whose file or folder is not there, because a small model overlooks them; everything else the gardner finds by reading.
+
 Everything else is reported and not edited: speculation, repetition, a pointer to something outside the repo, a thing that was not found and has no successor, a doc that should exist. Accurate text is not restyled. A claim that cannot be checked by reading stays.
 
 ## kaizen
@@ -93,9 +97,9 @@ Everything else is reported and not edited: speculation, repetition, a pointer t
 `kaizen.py start <root> [--pack <SKILL.md>]...` comes first in every run. It copies the repo's packs to `.steward/kaizen/<run>/`, a folder like doc-gardner's, and lists the markers, grouped by rule.
 
 - **Where:** the files git tracks or would track, or a walk of the folder. Binary files and files over 1 MB are skipped and counted. A marker counts in a comment, but not in quotes there, because test data holds markers in strings. In a prose file only an HTML comment counts, because prose explains the marker. Packs themselves do not count.
-- **Not evidence:** a placeholder such as `<reason>`, an empty reason, or an id that is not `<prefix>.<n>`. They are listed apart with their place.
+- **Not evidence:** a placeholder such as `<reason>`, an empty reason, or an id that is not `<prefix>.<n>`. They are listed apart with their place. So is a marker in a line over 5,000 characters.
 - **Copies:** markers with the same id, the same reason and the same three lines on each side are shown as one, with all places.
-- **Origin:** the commit that brought the marker in, found by its text and not by the last change to the line, also under the file's earlier names. It is looked up for at most 200 markers. "Not committed" and "unknown" are said as such.
+- **Origin:** the commit that brought the marker in, found by its text and not by the last change to the line, also under the file's earlier names. When two commits brought the same marker into one file, each place has its own commit. It is looked up for at most 200 markers. "Not committed" and "unknown" are said as such.
 - **Commit messages** that carry a marker are listed apart, because the place they speak of may be gone.
 - **Rules:** the text of the rule, from the repo's packs and from the packs given with `--pack`. The agent knows where its loaded packs are; the script does not look for other plugins. Without the pack the output says that the rule text was not given.
 
@@ -121,7 +125,7 @@ The operator can also hand kaizen a lesson directly. Then it needs no markers: i
 
 - It appends one line to the `Review checklist` of every copy of that pack in the repo, and changes no other byte.
 - It finds the repo's packs in the harnesses' project skill folders. A pack elsewhere in the repo is named with its path.
-- It gives the next number after every id of that prefix in the pack, in `retired-rules.txt`, in the markers, and in the pack's git history, so an id never comes back.
+- It gives the next number after every id of that prefix in any pack of the repo, in `retired-rules.txt`, in the markers, and in the git history of all packs, so an id does not come back when a pack is renamed or shares its prefix.
 - It refuses: a pack outside the repo, copies that differ, a file that breaks the pack contract in `stack-packs.md` or would grow past 3,500 bytes, text of more than one line, and text that holds anything shaped like a rule id, which includes `python3.9`.
 - It prints the line and the files. Taking the line out again is the undo.
 
@@ -139,6 +143,8 @@ The report shows the evidence, the grouping, what was added, and the proposals a
 - Neither proves that its judgement is right. The operator reviews the diff.
 - An agent can ignore the skill and edit a real doc or a pack by hand. `apply` and `check` notice it when they run; nothing forces an agent to run them.
 - doc-gardner does not run the code, and does not read docs outside the repo.
+- kaizen knows a comment by its signs and does not parse the language. A marker that it takes for quoted text is listed apart with its place, and the agent looks through that list.
+- doc-gardner does not notice a dated section that a copy holds twice.
 - kaizen does not read the reviews that a gate recorded, because plugins do not read each other's files.
 
 ## Tests
