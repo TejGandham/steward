@@ -22,10 +22,10 @@ pi gets it with the marketplace package: `pi install git:github.com/Engen-Tech/p
 
 Ask for it: "check the docs against the last three commits", or "correct the docs of this repo". Dead links and "not yet" for things that exist are corrected in every living doc, also when you name a change. To have it run after every piece of work, say so in the repo's `AGENTS.md` or `CLAUDE.md`.
 
-1. The script copies the living docs to a run folder.
+1. The script copies the living docs to a run folder and lists the links in them that lead nowhere.
 2. A fresh subagent reads the code and corrects the copies. Where the harness has no subagents, the main agent does it.
 3. The script writes the corrected copies to the real docs and prints the diff.
-4. You get a report: every correction with its evidence, what was left and why, and the script's closing lines. The closing lines say which files were written or refused, and what was held back.
+4. You get a report: every correction with its evidence, what was left and why, and the script's closing lines. The closing lines say which files were written or refused, which links are still broken, and what was held back.
 
 The changes stay in your working tree. Review the diff: the script checks where the agent writes, not whether it is right.
 
@@ -89,6 +89,7 @@ If you edit a living doc during a run, your edit stays. The script refuses the c
 - It corrects docs that exist. It creates, moves and deletes none.
 - The script does not report a new file that somebody adds to the real docs during a run.
 - In `.rst` and `.txt` files a date in a code block counts too.
+- The script finds broken links in Markdown files only, and only links to files and folders of the repo. It also lists a link whose target a website build makes later. The gardner looks for everything else by reading.
 
 Runs are in `.steward/doc-gardner/` in the repo and ignore themselves in git. `start` removes runs that were not used for seven days.
 

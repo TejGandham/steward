@@ -34,6 +34,7 @@ import tempfile
 import time
 from collections import Counter
 from typing import Iterator, NamedTuple
+from urllib.parse import unquote
 
 CONFIG = ".steward/doc-gardner.json"
 RUNS = ".steward/doc-gardner"
@@ -42,6 +43,7 @@ MAX_BYTES = 1_000_000
 MAX_ROWS = 200
 
 DOC_ENDINGS = (".md", ".mdx", ".markdown", ".rst", ".adoc", ".txt")
+MARKDOWN = (".md", ".mdx", ".markdown")
 OTHER_FOLDERS = {"node_modules", "bower_components", "site-packages", "vendor", "dist", "build", "target",
                  "venv", "virtualenv", "__pycache__"}
 RECORD_FOLDERS = {"adr", "adrs", "archive", "decisions", "design-docs", "designs", "incidents", "plans",
@@ -68,6 +70,9 @@ DATE = re.compile(NUMERIC + NAMED, re.I)
 DATE_IN_TEXT = re.compile(rf"(?<![/\\]){NUMERIC}(?![-/][a-z]|_[a-z0-9]|(?-i:\.[a-z]))" + NAMED, re.I)
 DATE_IN_NAME = re.compile(rf"(?<!\d){YEAR}([-.]?){MONTH_NO}\1{DAY_NO}(?!\d)")
 KEY_LINE = re.compile(r"[\s>*_+:-]*([A-Za-z][\w /-]{0,40}?)[\s*_]*(?::[*_]*\s+|=\s*)(.*)")
+
+LINK = re.compile(r"\]\(\s*(?:<([^<>]*)>|([^\s()<>]+(?:\([^\s()<>]*\)[^\s()<>]*)*))"
+                  r"|^ {0,3}\[[^\]^][^\]]*\]:\s*<?([^\s<>]+)")
 
 
 class Stop(Exception):
@@ -123,6 +128,7 @@ class Block(NamedTuple):
     """A section. One with a dated heading includes its subsections."""
     title: str
     line: int
+    end: int
     text: str
     dated: bool
 
@@ -237,7 +243,7 @@ def blocks(data: bytes, name: str) -> list[Block]:
         end = heads[i][0] if i < len(heads) else len(lines)
         text = "\n".join(lines[n] for n in range(start, end)
                          if n not in code and not (n < front and update_key(lines[n])))
-        found.append(Block(title, start + 1, "".join(raw[start:end]).rstrip("\r\n"),
+        found.append(Block(title, start + 1, end, "".join(raw[start:end]).rstrip("\r\n"),
                            dated or DATE_IN_TEXT.search(text) is not None))
     return found
 
@@ -267,6 +273,28 @@ def lost_sections(old: list[Block], new: list[Block]) -> list[Block]:
         if passed:
             lost.append(block)
     return lost
+
+
+def broken_links(root: str, rel: str, data: bytes, dated: list[Block]) -> list[str]:
+    """Place and target of each Markdown link to a file or folder that is not there.
+    Dated sections and code do not count, nor do targets that only a website or a template knows."""
+    if not rel.lower().endswith(MARKDOWN):
+        return []
+    lines = re.split(r"\r\n|\r|\n", data.decode("utf-8", "surrogateescape"))
+    skip = code_lines(lines, ".md").union(*(range(b.line - 1, b.end) for b in dated))
+    rows = []
+    for i, line in enumerate(lines):
+        for match in LINK.finditer("" if i in skip else re.sub(r"`[^`]*`", "", line)):
+            target = "".join(filter(None, match.groups()))
+            name = re.split(r"[?#]", target)[0]
+            if not name or re.match(r"/|[A-Za-z][\w+.-]*:", name) or re.search(r"[{}$*]", name):
+                continue
+            path = os.path.normpath(os.path.join(os.path.dirname(rel), unquote(name)))
+            stem = path[:-5] if path.endswith(".html") else path
+            if path.split("/")[0] != ".." and not any(
+                    os.path.exists(os.path.join(root, p)) for p in (path, *(stem + e for e in MARKDOWN))):
+                rows.append(f"{shown(rel)}:{i + 1}  {shown(target)}")
+    return rows
 
 
 def update_key(line: str) -> bool:
@@ -434,14 +462,15 @@ def start(root: str, changed: list[str]) -> int:
     config = load_config(root)
     changed = changed_files(root, changed)
 
-    living, records, left, sections, texts = {}, {}, [], [], {}
+    living, records, left, sections, broken, texts = {}, {}, [], [], [], {}
     for rel in find_docs(root):
         listed = {key for key, patterns in config.items() if any(matches(rel, p) for p in patterns)}
         big = os.path.getsize(os.path.join(root, rel)) > MAX_BYTES
         data, why = (b"", "") if big else read(root, rel)
-        names = rel.split("/")
+        *folders, name = rel.split("/")
         reason = (f"skip in {CONFIG}" if "skip" in listed
-                  else "licence" if LICENCE.fullmatch(os.path.splitext(names[-1])[0]) or {"licenses", "licences"}.intersection(n.lower() for n in names[:-1])
+                  else "licence" if (LICENCE.fullmatch(os.path.splitext(name)[0])
+                                     or {"licenses", "licences"}.intersection(f.lower() for f in folders))
                   else "over 1 MB" if big else why if data is None
                   else "not plain text" if b"\0" in data else "")
         if reason:
@@ -454,6 +483,7 @@ def start(root: str, changed: list[str]) -> int:
             continue
         dated = [] if "living" in listed else [b for b in blocks(data, rel) if b.dated]
         sections += [f'{shown(rel)}:{b.line}  "{shown(b.title)}"' for b in dated]
+        broken += broken_links(root, rel, data, dated)
         living[rel] = {"sha": digest(data), "dated": len(dated)}
         texts[rel] = data
 
@@ -486,6 +516,7 @@ def start(root: str, changed: list[str]) -> int:
         show(run, "Changed files", changed)
     show(run, "Living docs", [shown(rel) for rel in living])
     show(run, "Dated sections in living docs", sections)
+    show(run, "Broken links in living docs", broken)
     show(run, "Records", [f"{shown(rel)}  {record['reason']}" for rel, record in records.items()])
     show(run, "Left out", left)
     return 0
@@ -591,15 +622,17 @@ def apply(path: str) -> int:
             elif rel not in run.living:
                 refused[rel] = "it is new, and this script only corrects docs that exist"
 
-    past, written = {}, []
+    past, written, broken = {}, [], []
     for rel, (sha, reason) in run.records.items():
         data, why = read(run.root, rel)
         if data is None or digest(data) != sha:
             past[rel] = f"record ({reason}) {why or 'was edited'}"
     for rel, (sha, dated) in run.living.items():
         data, why = read(run.root, rel)
-        if data is not None and digest(data) == sha:
-            continue
+        if data is not None:
+            broken += broken_links(run.root, rel, data, [b for b in blocks(data, rel) if b.dated] if dated else [])
+            if digest(data) == sha:
+                continue
         if rel in run.log and run.ours(rel, data):
             written.append(rel)
         lost = lost_sections(blocks(run.old[rel], rel), blocks(data or b"", rel)) if dated else []
@@ -613,6 +646,7 @@ def apply(path: str) -> int:
     show(run.path, "Refused", [f"{shown(rel)}  {why}" for rel, why in sorted(refused.items())])
     show(run.path, "Changed on disk past this script", [f"{shown(rel)}  {why}" for rel, why in sorted(past.items())])
     show(run.path, "Other docs that changed outside the run", [shown(rel) for rel in outside if rel not in past])
+    show(run.path, "Links still broken", broken)
     print(f"Records held back: {len(run.records)}"
           + (" (" + ", ".join(f"{reason} {count}" for reason, count in held) + ")" if held else ""))
     print(f"Dated sections held back: {sum(dated for _, dated in run.living.values())}")

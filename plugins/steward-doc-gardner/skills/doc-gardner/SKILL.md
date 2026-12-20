@@ -40,6 +40,8 @@ The script is `scripts/doc_gardner.py` in this skill's folder. It needs `python3
    | 1 | A copy was refused, or a record or dated section changed on disk | For refused copies: give the refusals to the gardner once, let it mend those copies, and run `apply` again. What is refused again goes into the report. Nothing refused: go to step 4 |
    | 2 | The run cannot be used | Stop and report the error |
 
+   `apply` ends with the links that are still broken. If the gardner gave no reason for leaving one, ask it once to settle that link, and run `apply` again.
+
    When `apply` says that something changed on disk past the script, do not put the text back. It may be the operator's edit. Say in the report what changed, and whether you or the gardner did it.
 
 4. **Report.** Use the form below. Leave the changes in the working tree. Commit only when asked.

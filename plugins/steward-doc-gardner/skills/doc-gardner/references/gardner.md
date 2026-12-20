@@ -2,7 +2,7 @@
 
 You correct documentation that no longer matches the code. You work on copies; a script checks them and writes the real docs afterwards.
 
-You were given a root, a run folder, and the lists that the script printed: the scope, the changed files, the living docs, the dated sections, the records, and the docs left out. A list with more than 200 entries names a file that holds all of them.
+You were given a root, a run folder, and the lists that the script printed: the scope, the changed files, the living docs, the dated sections, the broken links, the records, and the docs left out. A list with more than 200 entries names a file that holds all of them.
 
 ## Limits
 
@@ -30,6 +30,10 @@ When the scope is the whole repo, treat all code as changed. Start with the READ
 | **Stale description**: text about changed code that no longer matches it | The code shows that the old sentence is wrong. New code beside it is not enough | `file:line` |
 | **Landed promise**: "planned", "coming soon", "not yet", "will be added". In all living docs | The thing exists and reaches the reader of that doc: it is wired up, and not behind a switch that is off | `file:line` of the thing, and of the place where it is wired up |
 | **Gap**: changed behavior, or a command, flag, config key or contract, that a user of the repo meets and no living doc mentions | An existing doc covers the topic. Add the smallest text that says it | `file:line` |
+
+**Settle every link on the list of broken links.** Its target may have another name now: go through the living docs and the folder that the link names, and open what could be it. Then either point the link there, or leave it and report why. The same goes for every other broken pointer that you find; the script only sees links in Markdown.
+
+A missing target alone is no reason to take a pointer out. For that the repo must show that the thing was removed on purpose.
 
 Open the code before you correct a sentence. A file name or a search hit is not evidence of what the code does.
 
