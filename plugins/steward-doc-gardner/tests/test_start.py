@@ -262,6 +262,42 @@ class DocTests(GardnerTestCase):
             self.assertEqual(f.read().splitlines(), ["docs/%03d.md" % n for n in range(201)])
 
 
+class BrokenLinkTests(GardnerTestCase):
+    def broken(self, text, name="docs/a.md"):
+        self.write(name, text)
+        self.start()
+        return [line.split("  ", 1) for line in self.listed("Broken links in living docs")]
+
+    def test_links_to_a_missing_file_or_folder(self):
+        self.assertEqual(self.broken("# T\r\n\r\n[a](gone.md) and ![b](../img/b%20c.png \"B\")\r\n"
+                                     "[`c`](<my file.md>), [d](sub/#part), [e](x_(y).md?raw=1)\r\n\r\n[f]: ./f.md\r\n"), [
+            ["docs/a.md:3", "gone.md"], ["docs/a.md:3", "../img/b%20c.png"], ["docs/a.md:4", "my file.md"],
+            ["docs/a.md:4", "sub/#part"], ["docs/a.md:4", "x_(y).md?raw=1"], ["docs/a.md:6", "./f.md"]])
+
+    def test_links_that_are_fine_or_that_the_script_cannot_judge(self):
+        for name in ("docs/b c.md", "docs/sub/c.md", "img/x_(y).png", "LICENSE"):
+            self.write(name)
+        for text in ("[a](b%20c.md#part)", "[a](<b c.md>)", "[a](sub)", "[a](sub/c)", "[a](sub/c.html)",
+                     "[a](../img/x_(y).png)", "[a](../LICENSE)", "[a](#part)", "[a]()", "[a](/docs/gone)",
+                     "[a](https://example.com/gone.md)", "[a](mailto:a@example.com)", "[a](../../issues)",
+                     "[a]({{ url }})", "[a]($HOME/gone.md)", "`[a](gone.md)`", "```\n[a](gone.md)\n```",
+                     "[^1]: gone.md", "x [a] (gone.md)"):
+            with self.subTest(text):
+                self.assertEqual(self.broken("# T\n\n%s\n" % text), [])
+
+    def test_only_text_that_may_be_corrected(self):
+        self.write("CHANGELOG.md", "[a](gone.md)\n")
+        text = "# T\n\n[a](gone.md)\n\n## 2026-10-31\n\n[b](gone.md)\n\n## U\n\n[c](gone.md)\n"
+        self.assertEqual([place for place, _ in self.broken(text)], ["docs/a.md:3", "docs/a.md:11"])
+        self.configure(living=["docs/*"])
+        self.assertEqual([place for place, _ in self.broken(text)], ["docs/a.md:3", "docs/a.md:7", "docs/a.md:11"])
+
+    def test_text_that_is_made_to_be_slow(self):
+        begin = time.monotonic()
+        self.broken("".join(part * 30_000 + "\n\n" for part in ("](", "](x(a", "`", "[", "]( ", "](<a")))
+        self.assertLess(time.monotonic() - begin, 3)
+
+
 class ScopeTests(GardnerTestCase):
     def test_changed_files(self):
         self.write("a.py")

@@ -116,6 +116,17 @@ class WriteTests(ApplyCase):
         self.assertEqual(self.listed("Written"), [GUIDE])
 
 
+    def test_links_that_are_still_broken(self):
+        self.write("README.md", "# R\n\n[a](gone.md)\n[b](docs/use.md)\n\n## 2026-10-31\n\n[c](gone.md)\n")
+        self.start()
+        self.edit("README.md", "docs/use.md", "docs/guide.md")
+        self.apply()
+        self.assertEqual(self.listed("Links still broken"), ["README.md:3  gone.md"])
+        self.edit("README.md", "[a](gone.md)", "a")
+        self.apply()
+        self.assertIn("\nLinks still broken: none\n", self.out)
+
+
 class RefusalTests(ApplyCase):
     def test_a_record(self):
         self.write(NOTE, NOTE_TEXT.replace("not yet ", ""), self.new)
