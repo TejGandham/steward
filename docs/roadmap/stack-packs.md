@@ -137,7 +137,7 @@ Install the plugin, then add `.steward/pack-gate.json` to the repo:
 ```
 
 - `mode`: `soft` asks once for each new version of the files, and never denies a command. `hard` asks at the end of every turn until the files are settled, within the limit below, and denies the `before` commands until then.
-- `packs`: which packs gate, and for which files. A pack not listed never gates. `**/` matches any depth including none, and `!` excludes. `.steward/`, `.git/` and common dependency folders never match. Exclude generated files here.
+- `packs`: which packs gate, and for which files. A pack not listed never gates. A pack name has at most 64 characters, because the gate repeats it to the agent. `**/` matches any depth including none, and `!` excludes. `.steward/`, `.git/` and common dependency folders never match. Exclude generated files here.
 - `before` (optional): commands that must not run while a gated change is unreviewed. This is where a repo names its own point of no return, with git or without.
 
 - No file means no gate. `<config>/steward-pack-gate/gate` containing `off` switches the gate off on one machine, and `STEWARD_PACK_GATE=off` is the fallback, as with the other steward gates.
@@ -162,8 +162,8 @@ A version is settled when it was reviewed or accepted. The gate stores pack and 
 
 ### How `before` commands are matched
 
-- Word by word, at the start of each command in the shell call, outside quotes and here-documents.
-- `NAME=value`, `env`, `sudo`, `time`, `bash` and `sh` in front are skipped, and so are git's `-C` and `-c`.
+- Word by word, at the start of each command in the shell call. Commands inside `$(...)` and backticks count too, also within double quotes. Text in single quotes and in quoted here-documents does not.
+- `NAME=value` and commands that only run another command are skipped: `env`, `sudo`, `time`, `timeout`, `nice`, `nohup`, `exec`, `command`, `setsid`, `stdbuf`, `xargs`, `eval`, `bash`, `sh`. So are git's `-C` and `-c`.
 - The command needs a shell call of its own, with at most a `cd` before it. The hook runs before the call and cannot see an edit made inside it. Otherwise it is denied with that instruction, even when nothing is open.
 
 ### The review
@@ -190,7 +190,7 @@ In `hard`, `before` commands stay denied in every case except `accept`. The gate
 ### Where things are stored
 
 - The hooks write fingerprints and settled versions to `${XDG_STATE_HOME:-~/.local/state}/steward-pack-gate/`, one small file per settled version, so that sessions do not overwrite each other.
-- The agent's commands may run in a sandbox that allows writes only in the work tree. They write to `.steward/inbox/`, which carries its own ignore file. The next hook call moves the result out.
+- The agent's commands may run in a sandbox that allows writes only in the work tree. They write to `.steward/inbox/`, which carries its own ignore file. The next hook call moves the result out. The gate uses the inbox only when `.steward` and `.steward/inbox` are real folders, and it deletes only files that it made itself, so a repo cannot point it at other files.
 - Nothing is committed, so a review counts only on the machine where it was made. Deviations stay visible in the code as `PACK-OVERRIDE` markers.
 
 ### When something is wrong
@@ -207,7 +207,7 @@ In `hard`, `before` commands stay denied in every case except `accept`. The gate
 - A settled version stays settled in every folder on the machine, also after the pack gains a rule, and for another pack of the same name. The hook sees only the pack's name, not its rules.
 - A background shell command that writes after the last turn is not seen.
 - A gated folder that a session reaches only through a script or a variable is not noticed, unless the session runs in it.
-- Two sessions in one folder see each other's edits and may both be asked. A review by either one counts for both.
+- Two sessions in one folder see each other's edits and may both be asked. A review by either one counts for both, and a `pause` is used up by whichever finishes first.
 - `before` checks the files as they are now, not the commits a push sends. It does not see a command hidden in a script, a variable or `bash -c`, one typed into a shell that is already open, or a tool that is not the shell.
 - Codex runs a plugin's hooks only after they are trusted in `/hooks`, and again after each update. Until then there is no gate, and `codex exec` gives no warning. The README's install steps end with a test edit that must be blocked.
 - After a block, the prose gate does not check the reply that follows, because it skips every continued turn.

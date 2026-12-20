@@ -259,8 +259,13 @@ class CopiedAloneTests(unittest.TestCase):
         ran = self._check("steward-prose-gate")
         self.assertEqual({h for h, *_ in ran}, {"claude", "codex", "copilot", "pi"})
 
+    def test_pack_gate_copied_alone(self):
+        ran = self._check("steward-pack-gate")
+        self.assertEqual({h for h, *_ in ran}, {"claude", "codex"})
+
     def test_every_other_plugin_ships_no_hooks(self):
-        covered = {"steward-delegation", "steward-orchestration", "steward-prose-gate"}
+        covered = {"steward-delegation", "steward-orchestration", "steward-prose-gate",
+                   "steward-pack-gate"}
         for name in sorted(set(PLUGIN_NAMES) - covered):
             with self.subTest(plugin=name):
                 self.assertEqual(self._hook_runs(name), [])
