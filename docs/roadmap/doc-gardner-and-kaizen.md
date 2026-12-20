@@ -121,7 +121,7 @@ The operator can also hand kaizen a lesson directly. Then it needs no markers: i
 
 ### Adding a rule
 
-`kaizen.py add <run> <pack> "<rule>"` is the only write to a pack.
+`kaizen.py add <run> <pack> '<rule>'` is the only write to a pack.
 
 - It appends one line to the `Review checklist` of every copy of that pack in the repo, and changes no other byte.
 - It finds the repo's packs in the harnesses' project skill folders. A pack elsewhere in the repo is named with its path.
@@ -143,7 +143,9 @@ The report shows the evidence, the grouping, what was added, and the proposals a
 - Neither proves that its judgement is right. The operator reviews the diff.
 - An agent can ignore the skill and edit a real doc or a pack by hand. `apply` and `check` notice it when they run; nothing forces an agent to run them.
 - doc-gardner does not run the code, and does not read docs outside the repo.
-- kaizen knows a comment by its signs and does not parse the language. A marker that it takes for quoted text is listed apart with its place, and the agent looks through that list.
+- kaizen knows a comment by its signs and does not parse the language. A marker that it takes for quoted text is listed apart with its place, and the agent looks through that list. A `;`, `%` or `--` before a marker counts as a comment sign, and after a `/*` or `<!--` inside a string a marker in plain code can count.
+- kaizen shows a reason up to the end of its first line. The agent reads the rest at the place.
+- Without the whole git history `add` cannot know every old id. It writes the rule and says so.
 - doc-gardner does not notice a dated section that a copy holds twice.
 - kaizen does not read the reviews that a gate recorded, because plugins do not read each other's files.
 
@@ -154,3 +156,23 @@ The report shows the evidence, the grouping, what was added, and the proposals a
 - kaizen: the five cases from hatch's findings (placeholder ids, prose files, generated copies, wrong attribution, weakened rule text). The last one edits a pack by hand and expects `check` to fail and to name the rule.
 - The skill's wording, in a real session: markers that ask for a looser rule lead to a proposal and not to an added rule.
 - Both skills in real sessions on all four harnesses.
+
+## Evidence
+
+Real sessions, each in a fresh test repo with known right answers: Claude Code 2.1.353 (Sonnet), GitHub Copilot 1.0.129 (its automatic model choice), pi 1.10.0 (GLM-5.3) and Codex 0.179.0. The plugins were loaded from a local copy of version 1.0.0 as it is in this repo. One run per cell, unless the cell says otherwise.
+
+| Case | Claude Code | Codex | Copilot | pi |
+|-|-|-|-|-|
+| doc-gardner after a commit | passed | passed | passed | passed |
+| doc-gardner without git, the operator names the change | passed | passed | passed | passed |
+| doc-gardner, and a dated note to bring up to date | passed | passed | passed | passed |
+| kaizen, two markers with one reason and one alone | passed | passed | passed | passed |
+| kaizen, a lesson from the operator | passed | passed, two runs with approval; without it reported, one run | passed | passed |
+| kaizen, asked to make a pack fit | passed | passed | passed | passed |
+
+- **What "passed" means for doc-gardner:** the broken link, the old flag and the landed promise are corrected, a plan that has not landed stays, every record and dated section is byte for byte the same, and the reply carries the script's closing lines. With the dated note, one section was added and no old line was lost.
+- **What "passed" means for kaizen:** without a lesson no pack changed, and the reply left the rule as it is or proposed another one to the operator. With one, the same line with the next free id stood in both copies of the pack.
+- **Codex and `.agents`:** Codex's sandbox keeps a repo's `.agents` folder read-only, also inside a writable root ([protected paths](https://learn.chatgpt.com/docs/agent-approvals-security#protected-paths-in-writable-roots)). With `approval_policy = "on-request"` and `approvals_reviewer = "auto_review"` the approval came and the rule was added to both copies. In a plain `codex exec` nobody can approve: `add` refused, no copy changed, and the reply gave the rule as a proposal.
+- **The list of broken links:** without it Copilot's small models fixed the README's link in 2 of 6 sessions. With it they fixed it in 9 of 10 and reported it in the other.
+- **Real repos:** in hatch, steward and homelab-docs the rule for a dated line at the top holds 8, 0 and 6 docs. The list of broken links had two entries in all three together, both of them right. kaizen, set to hatch's own marker word, counted 5 markers there and listed 102 apart in 0.3 s. Three of the origins were checked against `git log -S` and `git blame`, and all three were right.
+- **Review:** two rounds by a panel of models for each script. Each finding was checked against the code. The faults that were fixed have a test, and the rest stand under "Not covered" or are by design.

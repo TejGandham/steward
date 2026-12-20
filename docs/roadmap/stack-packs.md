@@ -258,6 +258,7 @@ The script and its messages stay the same; each harness adds only an adapter.
 | Session resumed after a person's edit | only the agent's file was reviewed | same | not run | not run |
 | With `steward-prose-gate` installed | passed | not run | not run | not run |
 
+- **`steward-pack-gate` 1.0.1:** the first five cases were run again, one run per cell. Claude Code 2.1.353 loaded the plugin from a local copy, and Codex 0.179.0 had it installed from a local marketplace and ran with `--dangerously-bypass-hook-trust`. Both passed all five.
 - **What the operator is told:** in every run that ended without a review, the agent's reply said that the change was not reviewed.
 - **`before` in one call with an edit:** Copilot put the edit and the deploy in one command and deployed unreviewed code while the gate only looked for open changes. That is why the command needs a call of its own.
 - **Subagents on Codex:** a subagent's finish raises `SubagentStop`, not `Stop`. Seen in two logged runs.
