@@ -1,6 +1,7 @@
 """`start`: which files and markers count, where they come from, which packs are the repo's."""
 
 import os
+import re
 import time
 import unittest
 
@@ -46,7 +47,7 @@ class CommentTests(KaizenTestCase):
 
     def test_html_comment_in_prose(self):
         for text in (f"Text <!-- {marker()} --> text", f"<!--\n\n    {marker()}\n-->",
-                     f"```\ncode\n```\n<!-- {marker()} -->", f"- a\n  ```\n  b\n  ```\n\n<!-- {marker()} -->"):
+                     f"```\ncode\n```\n<!-- {marker()} -->", f"```x``` is code\n\n<!-- {marker()} -->", f"- a\n  ```\n  b\n  ```\n\n<!-- {marker()} -->"):
             with self.subTest(text=text):
                 self.assertTrue(self.counts("a.md", text + "\n"))
 
@@ -56,6 +57,16 @@ class CommentTests(KaizenTestCase):
                      f"- ```\n  <!-- {marker()} -->\n  ```"):
             with self.subTest(text=text):
                 self.assertFalse(self.counts("a.md", text + "\n"))
+
+    def test_files_that_are_made_to_be_slow(self):
+        runs = " ".join("`" * n for n in range(1, 900))
+        self.write("a.ts", f"go({marker()});\n" * 5000)
+        self.write("a.md", f"{runs} <!-- x -->\n" * 2)
+        self.write("b.ts", "/* " * 100_000 + f"{marker()}\n")
+        began = time.monotonic()
+        self.start()
+        self.assertLess(time.monotonic() - began, 10)
+        self.assertEqual(self.left_out()["in a line over 5,000 characters"], "b.ts:1")
 
     def test_reason_ends_with_the_comment(self):
         self.write("a.c", f"/* {marker(reason='first')} */ go();\n")
@@ -194,13 +205,46 @@ class OriginTests(KaizenTestCase):
         self.start()
         self.assertIn(f"origin: {second} ", self.evidence()["bill.2"])
 
-    def test_the_oldest_commit_counts_when_the_same_marker_came_twice(self):
-        self.write("a.py", f"# {marker()}\n")
+    def origins(self):
+        return re.findall(r"origin: (\S+(?: committed)?)", self.evidence()["bill.2"])
+
+    def test_the_same_marker_from_two_commits_in_one_file(self):
+        one, two = f"a = 1\n# {marker()}\nb = 2\n", f"c = 3\n# {marker()}\nd = 4\n"
+        self.write("a.py", one)
         first = self.commit()
-        self.write("a.py", f"# {marker()}\n" * 2)
+        self.write("a.py", one + "\n" * 9 + two)
+        second = self.commit()
+        os.rename(self.path("a.py"), self.path("b.py"))
         self.commit()
+        self.write("b.py", one + "\n" * 9 + two + "\n" * 9 + f"# {marker()}\n")
         self.start()
-        self.assertEqual(self.evidence()["bill.2"].count(f"origin: {first} "), 2)
+        self.assertEqual(self.origins(), [first, second, "not committed"])
+        self.assertIn("bill.2: 3 markers from 2 commits", self.out)
+
+    def test_the_same_marker_from_two_branches_in_one_file(self):
+        middle = "\n".join(f"x{n} = {n}" for n in range(20))
+        self.write("a.py", f"{middle}\n")
+        self.commit()
+        self.git("checkout", "-q", "-b", "side")
+        self.write("a.py", f"{middle}\n# {marker()}\n")
+        one = self.commit()
+        self.git("checkout", "-q", "main")
+        self.write("a.py", f"# {marker()}\n{middle}\n")
+        two = self.commit()
+        self.git("merge", "-q", "--no-ff", "-m", "Merge", "side")
+        self.start()
+        self.assertEqual(sorted(self.origins()), sorted([one, two]))
+
+    def test_the_same_marker_that_was_taken_out_and_came_back(self):
+        twice = f"# {marker()}\n" * 2
+        self.write("a.py", twice)
+        first = self.commit()
+        self.write("a.py", f"# {marker()}\n")
+        self.commit()
+        self.write("a.py", twice)
+        third = self.commit()
+        self.start()
+        self.assertEqual(self.origins(), [first, third])
 
     def test_a_file_name_that_reads_as_a_pattern(self):
         self.write("a.py", f"a = 1\n# {marker()}\n")
