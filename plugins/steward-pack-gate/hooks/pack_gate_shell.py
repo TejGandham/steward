@@ -255,7 +255,8 @@ def _inner(command):
     if words[:1] != ["eval"]:
         return command.inner
     try:
-        return command.inner + parse(" ".join(words[1:]))
+        # The words still hold their substitutions, so nothing is read twice.
+        return parse(" ".join(words[1:]))
     except Unfinished:
         return command.inner
 

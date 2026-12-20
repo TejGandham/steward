@@ -57,6 +57,13 @@ class OpenFileTests(GateTestCase):
             with self.subTest(command):
                 self.assertEqual(self.bash(self.r, command), "ok")
 
+    def test_nested_eval_is_read_once_per_level(self):
+        command = "ls"
+        for _ in range(30):
+            command = 'eval "$(%s)"' % command
+        self.assertEqual(self.bash(self.r, command), "ok")
+        self.assertEqual(self.bash(self.r, command.replace("ls", "git push")), "deny")
+
     def test_the_message_asks_for_the_review(self):
         self.bash(self.r, "git push")
         self.assertTrue(self.printed("review"))
