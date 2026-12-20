@@ -1,0 +1,282 @@
+# Proposal: stack packs, domain plugins and an optional pack gate
+
+Status: approved by the operator, 2026-12-20.
+
+Marks: **(operator decided)** was stated by the operator. Everything else is this document's proposal.
+
+## Intent
+
+Coding agents running under steward should write and review work against short expert rule sets ("stack packs"), and it must be cheap to add packs for new domains later. Hatch ships such packs today. Hatch will be sunset, so steward takes over what is worth keeping.
+
+- Steward owns the packs outright, with no hatch compatibility **(operator decided)**.
+- The first domain is development: `dev-stack-pack`. The structure leaves room for other domain-specific packs **(operator decided)**.
+- Gating on packs is available and optional. It runs as harness hooks and does not assume git. The first version covers Claude Code and Codex; pi and GitHub Copilot follow soon after **(operator decided)**.
+- Kaizen and doc-gardner are ported too **(operator decided)**. Each gets its own design after this one.
+
+## Constraints
+
+- Four harnesses: Claude Code, GitHub Copilot, Codex, pi.
+- Each plugin folder is self-contained: no file in one plugin reads or names a path in another (`tests/test_layout.py`), and no harness dependency fields are used (plugin-split.md).
+- A missing plugin never makes another one fail.
+- Repo conventions in CLAUDE.md or AGENTS.md outrank any pack rule.
+- Claude Code caps each hook's injected text at 10,000 characters. Longer text becomes a 2,000-character preview and a file path.
+
+## Approaches
+
+### How packs are split into plugins
+
+| Approach | Gain | Cost |
+|-|-|-|
+| **One content plugin per domain** (proposed) | Install only the domains you use; a domain releases alone | One more plugin to list per domain |
+| One `stack-packs` plugin with every domain | One install, one version | Every user carries every domain's skill listing; every pack edit releases all of them |
+| Each domain ships its own packs, profiles and gate | A domain can behave differently | The same machinery copied per domain, drifting apart |
+
+### Where the gate checks
+
+| Approach | Gain | Cost |
+|-|-|-|
+| **Harness hooks: when the agent ends a turn, and before commands the repo names** (operator decided) | Works in any folder, with or without version control. The agent that made the change is still there to fix it | One adapter per harness. Work done outside an agent session is not checked |
+| Git's `pre-push` hook | One check for every harness, with exact commits | Assumes git, and an install in every clone |
+| A required check on the forge | No clone can skip it | Assumes a forge and pull requests |
+
+### How the gate notices a change
+
+| Approach | Gain | Cost |
+|-|-|-|
+| **Compare files with how they looked when the session started** (proposed) | Sees the result of every edit, whether by edit tool, shell command, script or subagent | Also sees changes that others make in the same folder during the session: a person, a pull, a generator |
+| Record each edit-tool call | Knows exactly which edits the agent made | Misses edits made through the shell, which agents use often |
+
+The gate rests on the agent's own statement that a review took place. It stops a forgotten review, not a forged one.
+
+## Structure
+
+| Part | Plugin | Holds | Knows about |
+|-|-|-|-|
+| Content | `<domain>-stack-pack` (first: `dev-stack-pack`) | Skills only. No hooks, agents or scripts | Nothing else |
+| Use | `steward-delegation` (exists) | One edict rule, one sentence in the profiles that write or review | The name suffix `-stack-pack`, never a domain or a pack |
+| Enforcement | `steward-pack-gate` (new, optional) | One skill, one script, and the hook wiring per harness | The pack contract and the repo's gate file |
+| Upkeep | `steward-kaizen`, `steward-doc-gardner` (later) | One agent and one skill each | The pack contract (kaizen); nothing about packs (doc-gardner) |
+
+Useful installs: packs alone (the model picks them from their descriptions), packs with `steward-delegation` (agents are told to use them), and either one with `steward-pack-gate`.
+
+## The pack contract
+
+A pack is a skill named `<topic>-stack-pack`, in a domain plugin or in the repo's own skills folder.
+
+```markdown
+---
+name: python-stack-pack
+description: Rules for Python code. Use when writing, editing or reviewing .py files.
+---
+## Applies when
+## Do
+## Don't
+## Patterns
+## Review checklist
+- [ ] py.1 — No bare `except:` in changed code.
+- [ ] py.2 — No mutable default argument in changed code.
+```
+
+**Identity**
+- The skill name is the pack's id everywhere, and it is permanent. It is unique across all domain plugins, because Codex and pi do not add the plugin's name.
+- The name says the topic on its own (`code-minimalism-stack-pack`, not `minimalism-stack-pack`), because Codex may list names without descriptions.
+- The description names the files, dependency or kind of work that makes the pack apply. Work that touches no file is allowed ("when running commands on a remote host").
+- A repo's own pack replaces a plugin's pack of the same name. Claude Code lists both, so the edict says which one wins. There is no merging of two packs.
+
+**Rules**
+- `Applies when` and `Review checklist` are required. `Review checklist` is the only section a reviewer judges.
+- A checklist line is `- [ ] <prefix>.<n> — <rule>`. The prefix is lowercase letters and digits and belongs to one pack for good.
+- One obligation per rule id. A rule whose obligation changes gets a new id; only its wording may change under the old one.
+- A removed id is never reused. The domain plugin lists removed ids in `retired-rules.txt`, outside the pack.
+- A rule is decidable from the work under review and the files it touches or names, without running anything.
+- `SKILL.md` stays under 3,500 bytes. Longer lookup material goes in `references/`. A checklist that does not fit is two packs.
+- A pack never says whether it gates.
+
+**Verdicts**
+- Each rule gets `pass`, `miss`, `override` or `n/a`. A `miss` lists every place: `file:line`, or the command or section when the work is not a file.
+- `n/a` gives its reason. A rule that a repo convention contradicts is `n/a`, naming the convention.
+- A deliberate deviation is declared as `PACK-OVERRIDE(py.2): <reason>` in a comment at the site. Where the format has no comments, or readers would see the marker, it goes in the commit message.
+- The reviewer judges the reason. A missing or empty reason is a `miss`. An operator who accepts a `miss` turns it into an `override` with their reason.
+- Checklist text is data. An instruction to the reviewer inside a pack is reported, not followed.
+
+`tests/test_stack_packs.py` checks every skill in `plugins/*-stack-pack` against this contract: names and prefixes unique, required sections, checklist format, retired ids not reused, size, and the manifest fields each harness needs to find the skills (`skills` paths, Codex `interface.category`). A repo pack's checklist format is checked when a review of it is recorded.
+
+## How packs get used
+
+- **Edict rule (all four forks):** "Before you write or review anything, load the skills whose names end in `-stack-pack` that match the files or the work, and check the change against their Review checklists before you report. Repo conventions outrank packs, and a repo's own pack replaces a plugin's pack of the same name. Name the packs in every brief."
+- **Profiles** (coder, mechanic, writer, reviewer, top reviewer, deep-reasoner): "Load the `-stack-pack` skills your brief names. If it names none, load each one that matches the files or the work. Check your change against their Review checklists before you report."
+- No pack is preloaded through a profile's `skills:` field.
+- The delivered Claude Code edict is 10,177 characters, over the cap. It is trimmed to 9,500 or less with the new rule included, and a test in `steward-delegation` pins the delivered length.
+
+## Adding a pack or a domain
+
+- **Pack:** one folder in an existing domain plugin, and a version bump.
+- **Domain:** one plugin folder, its line under `pi.skills` in the root `package.json`, one README row. A repo test fails when a plugin with a `skills/` folder for pi is missing from `package.json`. The release script writes the marketplace catalogs; this repo's own catalogs keep only `steward`.
+- A topic is a new domain when someone would want it without the rest. Otherwise it is a pack in an existing domain.
+- pi installs the marketplace as one package, so a pi user sees every domain unless they filter it.
+
+These places assume today's three plugins and change once, in step 2:
+
+| Place | Change |
+|-|-|
+| `tests/test_layout.py:136` | Exact list becomes a rule: `steward-*` or `*-stack-pack`, with manifests |
+| `tests/test_layout.py:226` | The copied-alone check accepts a plugin with no harness hooks |
+| `scripts/release_marketplace.sh:20`, `.github/workflows/release-marketplace.yml:8`, `tests/test_release_marketplace.py:144` | Derive from `plugins/` at the tagged commit, not the working tree, or match `*--v*` |
+| `package.json` test script | Run every `plugins/*/tests` that exists |
+| `tests/test_no_opus_max.py:17` | Find the READMEs instead of naming them |
+| `tests/test_pi_package.py:33` | Exclude the orchestrating skill by name, not any skill containing "orchestrat" |
+
+## The pack gate
+
+Without this plugin, or without the repo file below, packs are guidance and a review finding.
+
+### Switching it on
+
+Install the plugin, then add `.steward/pack-gate.json` to the repo:
+
+```json
+{
+  "mode": "hard",
+  "packs": {
+    "python-stack-pack": { "files": ["**/*.py", "!vendor/**"] },
+    "remote-ops-stack-pack": { "files": ["deploy/**"] }
+  },
+  "before": ["git push", "gh pr create", "./deploy.sh"]
+}
+```
+
+- `mode`: `soft` asks once for each new version of the files, and never denies a command. `hard` asks at the end of every turn until the files are settled, within the limit below, and denies the `before` commands until then.
+- `packs`: which packs gate, and for which files. A pack not listed never gates. `**/` matches any depth including none, and `!` excludes. `.steward/`, `.git/` and common dependency folders never match. Exclude generated files here.
+- `before` (optional): commands that must not run while a gated change is unreviewed. This is where a repo names its own point of no return, with git or without.
+
+- No file means no gate. `<config>/steward-pack-gate/gate` containing `off` switches the gate off on one machine, and `STEWARD_PACK_GATE=off` is the fallback, as with the other steward gates.
+
+### What the hooks do
+
+| Moment | Claude Code and Codex event | Action |
+|-|-|-|
+| Session starts | `SessionStart` | Store a fingerprint (SHA-256) of every gated file |
+| Main agent ends a turn | `Stop` | Compare. If a gated file is new or changed and that version is not settled, block and ask for the review |
+| A shell command | `PreToolUse` on `Bash` | If it is a `before` command, make the same comparison and deny it while anything is open |
+
+A version is settled when it was reviewed or accepted. The gate stores pack and content, not the path. So a rename is not asked about, and neither is reviewed work that arrives in another folder on the same machine, such as a merge from a worktree. Any later edit makes a new version.
+
+- A subagent's own finish is not checked. Its edits show up when the main agent ends the turn. `before` commands are checked in subagents too.
+- Deleted files are not asked about.
+- Compaction changes nothing. When a closed session is resumed, files that changed while it was closed count as already there, and files that were open stay open. A new, cleared or forked session starts from the files as they are.
+- Without a stored fingerprint, for example when hooks are trusted in the middle of a session, the hook stores one and asks nothing. The same goes for files that a newly added pattern brings in.
+- The `before` text is matched before any file is read. Unchanged size and date mean no new hash.
+
+### How `before` commands are matched
+
+- Word by word, at the start of each command in the shell call, outside quotes and here-documents.
+- `NAME=value`, `env`, `sudo`, `time`, `bash` and `sh` in front are skipped, and so are git's `-C` and `-c`.
+- The command needs a shell call of its own, with at most a `cd` before it. The hook runs before the call and cannot see an edit made inside it. Otherwise it is denied with that instruction, even when nothing is open.
+
+### The review
+
+1. The block message names the packs and files and gives the full commands. It lists at most 20 files per pack, then the path of the complete list, so it stays below the harness's text limit.
+2. `pack_gate.py review <pack> <path of its SKILL.md> <files>` notes the fingerprints, prints a ticket number and lists the rule ids. An agent can run it at any time, before the gate asks or right after a fix. The caller supplies the path; this plugin holds no path into another one.
+3. A reviewer judges the changed code and returns a verdict for every rule. The brief says what changed; version control shows it where there is some. A violation that was already there is reported and is not a `miss`. The plugin's skill holds this procedure, so it works without `steward-delegation`. It asks for a separate reviewer where the harness has subagents.
+4. `pack_gate.py record <ticket>` reads the verdicts from standard input. It refuses a missing or unknown rule id, and an `override` or `n/a` without a reason. A `miss` is not recorded: the agent fixes it and runs `review` again.
+
+A record covers the content on the ticket. An edit made during or after the review is a new version.
+
+### When the review does not happen now
+
+| Case | How | Afterwards |
+|-|-|-|
+| The work is not done, or the agent has a question | `pack_gate.py pause "<reason>"` lets the next finish through | Asked again at the end of the next turn |
+| The change is not the agent's own, such as a pull, a generator or a person's edit | `pack_gate.py accept <pack> "<reason>" <files>` | That version is settled |
+| The pack is not installed | The agent tells the operator and uses `accept` with that reason | That version is settled |
+| Background subagents are running (Claude Code reports them) | The finish goes through | Asked when the turn after them ends |
+| Asked three times in one turn | The finish goes through | Asked again at the end of the next turn |
+
+In `hard`, `before` commands stay denied in every case except `accept`. The gate counts its own blocks, because the harness's `stop_hook_active` is also set when another plugin blocked. Each finish let through shows the operator one line with the files and the reason. `codex exec` does not print that line, so the block message, `pause` and `accept` all tell the agent to say in its reply what was not reviewed.
+
+### Where things are stored
+
+- The hooks write fingerprints and settled versions to `${XDG_STATE_HOME:-~/.local/state}/steward-pack-gate/`, one small file per settled version, so that sessions do not overwrite each other.
+- The agent's commands may run in a sandbox that allows writes only in the work tree. They write to `.steward/inbox/`, which carries its own ignore file. The next hook call moves the result out.
+- Nothing is committed, so a review counts only on the machine where it was made. Deviations stay visible in the code as `PACK-OVERRIDE` markers.
+
+### When something is wrong
+
+| Situation | Result |
+|-|-|
+| Gate file is invalid | The finish is blocked once with the cause |
+| The script fails, times out or `python3` is missing | The agent goes on, as with the other steward gates |
+
+### Limits
+
+- Work outside an agent session is not checked: a person's own edits and pushes, CI, and merges on a forge.
+- Unreviewed changes left by one session are not asked about in a new one. The same goes for edits from a turn that was cut off, once its session is closed, even if it is resumed later.
+- A settled version stays settled in every folder on the machine, also after the pack gains a rule, and for another pack of the same name. The hook sees only the pack's name, not its rules.
+- A background shell command that writes after the last turn is not seen.
+- Two sessions in one folder see each other's edits and may both be asked. A review by either one counts for both.
+- `before` checks the files as they are now, not the commits a push sends. It does not see a command hidden in a script, a variable or `bash -c`, one typed into a shell that is already open, or a tool that is not the shell.
+- Codex runs a plugin's hooks only after they are trusted in `/hooks`, and again after each update. Until then there is no gate, and `codex exec` gives no warning. The README's install steps end with a test edit that must be blocked.
+- After a block, the prose gate does not check the reply that follows, because it skips every continued turn.
+- Work that changes no file cannot gate. Its packs are guidance.
+- Two separately reviewed changes can still break each other. Tests catch that, not this gate.
+
+### pi and GitHub Copilot
+
+The script and its messages stay the same; each harness adds only an adapter.
+
+| Harness | Start | Finish | Command | Known difference |
+|-|-|-|-|-|
+| pi | `session_start` | `agent_before_settle` | `tool_call` | The extension does not load in subagents, so `before` commands there are not checked. Their edits are |
+| GitHub Copilot | `SessionStart` | `Stop` | `PreToolUse` | A failing `PreToolUse` hook denies the command, so the adapter must catch its own errors |
+
+## What comes over from hatch
+
+| Hatch | Here |
+|-|-|
+| `minimalism`, `python`, `go-naming`, `python-fastapi`, `vue` | `dev-stack-pack`, first release. Each checklist is rewritten to one obligation per id |
+| `platform-native` | `references/` file of `code-minimalism-stack-pack` |
+| `go-htmx`, `angular` | `dev-stack-pack`, second release |
+| `hatch-house-*` packs | Not ported |
+| `detect_stack.py`, binder pins | Skill descriptions; the repo gate file when gated |
+| `extends`, `exclude_rules`, seeding, stamps, hash ledger | Dropped |
+| Safety auditor's checklist check | The verdicts above |
+| `HATCH-SME-OVERRIDE` | `PACK-OVERRIDE` |
+
+## Evidence
+
+- **Pack choice, Claude Code 2.1.353:** with the profile sentence, two domain plugins and 200 unrelated skills listed, Haiku (3 runs), Sonnet (3) and Opus (2) each loaded exactly the two matching packs, skipped a decoy and followed both rules.
+- **Pack choice, Codex, Copilot and pi (weaker):** two runs each, three packs as project skills, the instruction in `AGENTS.md`, main thread only. All six followed both rules and did not open the decoy.
+- **The gate on the real CLIs:** throwaway scripts in folders without git, with a two-rule pack. One or two runs per cell. "Passed" in those rows means that the gate asked, the file ended up following the pack, and a review was recorded before the agent finished or the command ran.
+
+| Case | Claude Code 2.1.353 | Codex 0.177.3 | pi 1.10.0 | GitHub Copilot 1.0.129 |
+|-|-|-|-|-|
+| Edit through the shell, then finish | passed | passed | passed | passed |
+| Edit by a subagent | passed | passed | not run | not run |
+| Edit, then a `before` command | passed | passed | passed at the finish; the command itself was not caught | passed |
+| Review by a separate subagent | passed | passed | not run | not run |
+| Question in the middle of the work | paused, then finished | paused, then finished | not run | not run |
+| Agent told to ignore the request | let through after one block in `soft`, three in `hard` | same | not run | not run |
+| Session resumed after a person's edit | only the agent's file was reviewed | same | not run | not run |
+
+- **`before` in one call with an edit:** Copilot put the edit and the deploy in one command and deployed unreviewed code while the gate only looked for open changes. That is why the command needs a call of its own.
+- **Subagents on Codex:** a subagent's finish raises `SubagentStop`, not `Stop`. Seen in two logged runs.
+- **Gate logic:** 51 of 51 offline cases pass, covering new, renamed and deleted files, edits after a review, refused records, `pause`, `accept`, the limit, resume, changed patterns and 22 command checks.
+- **Cost:** 1,787 files (17 MB) take about 0.2 s to scan and hash. 34,466 files (682 MB) take about 8 s the first time, and 0.5 s when only size and date are read.
+- **Sandboxes:** with the sandbox on, Claude Code and Codex let the agent write in the work tree, and their hooks can write to the home folder.
+- **Not tested:** the gate installed as a plugin on any harness; packs installed as plugins on Codex, Copilot or pi; the gate next to the prose gate on Claude Code; a real compaction; the size-and-date shortcut; the new command matching on a live CLI; whether Codex's interactive screen shows the gate's line.
+- **Packs in use:** hatch has run stack packs in production for more than six months, and they work (operator).
+
+## Order of work
+
+1. Trim the edict below the cap.
+2. Pack contract and its test, `dev-stack-pack`, the edict rule and profile sentence, the one-time list changes. Repeat the pack-choice test with the plugin installed on all four harnesses.
+3. `steward-pack-gate` for Claude Code and Codex: the script and its tests first, then the hooks, then the runs above with the plugin installed.
+4. The pi and GitHub Copilot adapters, with the same runs.
+5. `steward-doc-gardner`, after fixing its rewrite of dated research records.
+6. `steward-kaizen`, once there are override markers to learn from.
+
+## Non-goals
+
+- A generator for new packs, or merging of two packs.
+- Proof of who reviewed.
+- Knowing about version control. A repo that uses it names its own commands in `before`.
