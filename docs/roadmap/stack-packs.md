@@ -157,7 +157,9 @@ Install the plugin, then add `.steward/pack-gate.json` to the repo:
 |-|-|-|
 | Session starts | `SessionStart` | Store a fingerprint (SHA-256) of every gated file |
 | Main agent ends a turn | `Stop` | Compare. If a gated file is new or changed and that version is not settled, block and ask for the review |
-| A shell command | `PreToolUse` on `Bash` | If it is a `before` command, make the same comparison and deny it while anything is open |
+| A shell command or an edit | `PreToolUse` on `Bash` and the edit tools | If the call names a gated folder that this session has not touched yet, store its fingerprints first. If it is a `before` command, make the same comparison and deny it while anything is open |
+
+A session answers for every gated folder it touches: the one it runs in, and those named by an edit tool's path or a path in a shell command. That covers work in a worktree from a session in the main checkout. The gate file that counts is the nearest one at or above the file.
 
 A version is settled when it was reviewed or accepted. The gate stores pack and content, not the path. So a rename is not asked about, and neither is reviewed work that arrives in another folder on the same machine, such as a merge from a worktree. Any later edit makes a new version.
 
@@ -176,7 +178,7 @@ A version is settled when it was reviewed or accepted. The gate stores pack and 
 ### The review
 
 1. The block message names the packs and files and gives the full commands. It lists at most 20 files per pack, then the path of the complete list, so it stays below the harness's text limit.
-2. `pack_gate.py review <pack> <path of its SKILL.md> <files>` notes the fingerprints, prints a ticket number and lists the rule ids. An agent can run it at any time, before the gate asks or right after a fix. The caller supplies the path; this plugin holds no path into another one.
+2. `pack_gate.py review <pack> <path of its SKILL.md> <files>` notes the fingerprints, writes a ticket, and prints the rule ids and the full `record` command. An agent can run it at any time, before the gate asks or right after a fix. The caller supplies the path; this plugin holds no path into another one.
 3. A reviewer judges the changed code and returns a verdict for every rule. The brief says what changed; version control shows it where there is some. A violation that was already there is reported and is not a `miss`. The plugin's skill holds this procedure, so it works without `steward-delegation`. It asks for a separate reviewer where the harness has subagents.
 4. `pack_gate.py record <ticket>` reads the verdicts from standard input. It refuses a missing or unknown rule id, and an `override` or `n/a` without a reason. A `miss` is not recorded: the agent fixes it and runs `review` again.
 
@@ -213,6 +215,7 @@ In `hard`, `before` commands stay denied in every case except `accept`. The gate
 - Unreviewed changes left by one session are not asked about in a new one. The same goes for edits from a turn that was cut off, once its session is closed, even if it is resumed later.
 - A settled version stays settled in every folder on the machine, also after the pack gains a rule, and for another pack of the same name. The hook sees only the pack's name, not its rules.
 - A background shell command that writes after the last turn is not seen.
+- A gated folder that a session reaches only through a script or a variable is not noticed, unless the session runs in it.
 - Two sessions in one folder see each other's edits and may both be asked. A review by either one counts for both.
 - `before` checks the files as they are now, not the commits a push sends. It does not see a command hidden in a script, a variable or `bash -c`, one typed into a shell that is already open, or a tool that is not the shell.
 - Codex runs a plugin's hooks only after they are trusted in `/hooks`, and again after each update. Until then there is no gate, and `codex exec` gives no warning. The README's install steps end with a test edit that must be blocked.
