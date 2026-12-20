@@ -104,7 +104,7 @@ description: Rules for Python code. Use when writing, editing or reviewing .py f
 ## How packs get used
 
 - **Edict rule (all four forks):** "Before you write or review anything, load the skills whose names end in `-stack-pack` that match the files or the work, and check the change against their Review checklists before you report. Repo conventions outrank packs, and a repo's own pack replaces a plugin's pack of the same name. Name the packs in every brief."
-- **Profiles** (coder, mechanic, writer, reviewer, top reviewer, deep-reasoner): "Load the `-stack-pack` skills your brief names. If it names none, load each one that matches the files or the work. Check your change against their Review checklists before you report."
+- **Profiles** (coder, mechanic, writer, reviewer, top reviewer, deep-reasoner): "Load the `-stack-pack` skills your brief names. If it names none, load each one that matches the files or the work. Check the change against their Review checklists before you report."
 - No pack is preloaded through a profile's `skills:` field.
 - The delivered Claude Code edict is 10,177 characters, over the cap. It is trimmed to 9,500 or less with the new rule included, and a test in `steward-delegation` pins the delivered length.
 

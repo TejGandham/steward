@@ -39,6 +39,10 @@ The current model assignments are recorded in profiles.json: when `gpt-6.3-astra
 
 This port targets the local Codex runtime in the CLI and the ChatGPT desktop app (formerly the Codex app). If subagents or model overrides are unavailable in a client, disclose the limitation. Do not claim pinned execution when the tool cannot provide it. Carry out authorized work directly if delegation is unavailable.
 
+## Use stack packs
+
+Before you write or review anything, load the skills whose names end in `-stack-pack` that match the files or the work, and check the change against their Review checklists before you report. Repo conventions outrank packs, and a repo's own pack replaces a plugin's pack of the same name. Name the packs in every brief.
+
 ## Write clear prose
 
 Use the installed plainlanguage skill when available. Otherwise apply these rules directly: lead with the conclusion or requested action, use familiar words and active voice, keep each paragraph on one topic, cut filler, preserve facts and caveats, and use lists or tables where they aid comparison. Avoid canned AI phrases. Match the repository's conventions for docs and code comments.
