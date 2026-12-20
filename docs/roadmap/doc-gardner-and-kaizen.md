@@ -50,7 +50,7 @@ The run folder is inside the work tree because some sandboxes allow writes only 
 
 ### Docs, living docs and records
 
-**Docs** are `.md`, `.mdx`, `.markdown`, `.rst`, `.adoc` and `.txt` files under the root: those git tracks or would track, or a walk of the folder without git or when git ignores the folder. Left out are hidden folders, dependency and build folders (`node_modules`, `vendor`, `dist`, `build`, `target`, virtual environments), skill folders, licences, and files over 1 MB. Agent instruction files such as `AGENTS.md` are docs.
+**Docs** are `.md`, `.mdx`, `.markdown`, `.rst`, `.adoc` and `.txt` files under the root: those git tracks or would track, or a walk of the folder without git or when git ignores the folder. Left out are hidden folders, dependency and build folders (`node_modules`, `vendor`, `dist`, `build`, `target`, virtual environments), skill folders, files over 1 MB, and licences that the config does not list as `living` or `records`. Agent instruction files such as `AGENTS.md` are docs.
 
 **Records** are docs that nobody edits afterwards. Later code does not make them wrong, and their evidence cannot be rebuilt from today's code. The script decides, always relative to the root:
 
@@ -61,9 +61,9 @@ The run folder is inside the work tree because some sandboxes allow writes only 
 | it is a changelog, release notes or history file | `CHANGELOG.md` |
 | one of its first 20 lines is a `Key: value` or `key = value` line with a date, and the key says when something was written, found or decided (`status`, `date`, `created`, `observed`, `decided` and the like) | `Status: approved, 2026-12-20` |
 
-A key that says when a living doc was last touched (`updated`, `last_updated`, `last_reviewed`, `last_verified`, `lastmod`) does not count.
+A key that says when a living doc was last touched (`updated`, `last_updated`, `last_reviewed`, `last_verified`, `lastmod`) does not count there, and does not make its section a dated one.
 
-**A dated section in a living doc** is a record too. When a section's text or heading carries a full date outside a code block, the whole section stays byte for byte, and a dated heading also covers its subsections. A date is `2026-10-31`, `10/31/2026`, `31.10.2026`, `31 October 2026` or `October 31, 2026`, also with `-`, `/` or `.` between the numbers. A date without a day or a year does not count. In text, a date that is part of a path or file name does not count: living docs often link to dated plans, and broken links are what the gardner corrects.
+**A dated section in a living doc** is a record too. When a section's text or heading carries a full date outside a code block, the whole section stays byte for byte, and a dated heading also covers its subsections. A date is `2026-10-31`, `10/31/2026`, `31.10.2026`, `31 October 2026` or `October 31, 2026`, also with `-`, `/` or `.` between the numbers, and without leading zeros. `2026.1.5` is a version, and a date without a day or a year does not count. In text, a date that is part of a path or file name does not count: living docs often link to dated plans, and broken links are what the gardner corrects.
 
 These rules hold back too much rather than too little. The report therefore lists what was held back, and `.steward/doc-gardner.json` corrects it:
 
@@ -99,7 +99,7 @@ Everything else is reported and not edited: speculation, repetition, a pointer t
 - **Where:** the files git tracks or would track, or a walk of the folder. Binary files and files over 1 MB are skipped and counted. A marker counts in a comment, but not in quotes there, because test data holds markers in strings. In a prose file only an HTML comment counts, because prose explains the marker. Packs themselves do not count.
 - **Not evidence:** a placeholder such as `<reason>`, an empty reason, or an id that is not `<prefix>.<n>`. They are listed apart with their place. So is a marker in a line over 5,000 characters.
 - **Copies:** markers with the same id, the same reason and the same three lines on each side are shown as one, with all places.
-- **Origin:** the commit that brought the marker in, found by its text and not by the last change to the line, also under the file's earlier names. When two commits brought the same marker into one file, each place has its own commit. It is looked up for at most 200 markers. "Not committed" and "unknown" are said as such.
+- **Origin:** the commit that brought the marker in, found by its text and not by the last change to the line, also under the file's earlier names. When two commits brought the same marker into one file, each place has its own commit. A marker that was taken out and came back has the commit that brought it back. The origin is looked up for at most 200 markers, and not for a text that changed in over 100 commits. "Not committed" and "unknown" are said as such.
 - **Commit messages** that carry a marker are listed apart, because the place they speak of may be gone.
 - **Rules:** the text of the rule, from the repo's packs and from the packs given with `--pack`. The agent knows where its loaded packs are; the script does not look for other plugins. Without the pack the output says that the rule text was not given.
 
@@ -125,7 +125,7 @@ The operator can also hand kaizen a lesson directly. Then it needs no markers: i
 
 - It appends one line to the `Review checklist` of every copy of that pack in the repo, and changes no other byte.
 - It finds the repo's packs in the harnesses' project skill folders. A pack elsewhere in the repo is named with its path.
-- It gives the next number after every id of that prefix in any pack of the repo, in `retired-rules.txt`, in the markers, and in the git history of all packs, so an id does not come back when a pack is renamed or shares its prefix.
+- It gives the next number after every id of that prefix in any pack of the repo, in every `retired-rules.txt`, also beside a pack that git ignores, in the markers, and in the git history of all packs, so an id does not come back when a pack is renamed or shares its prefix.
 - It refuses: a pack outside the repo, copies that differ, a file that breaks the pack contract in `stack-packs.md` or would grow past 3,500 bytes, text of more than one line, and text that holds anything shaped like a rule id, which includes `python3.9`.
 - It prints the line and the files. Taking the line out again is the undo.
 
