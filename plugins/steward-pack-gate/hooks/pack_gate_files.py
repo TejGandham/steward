@@ -5,6 +5,7 @@ the agent's commands write to.
 Stdlib only, python3.9+.
 """
 
+import fnmatch
 import hashlib
 import hmac
 import json
@@ -112,22 +113,35 @@ class InvalidGate(ValueError):
         self.version = version
 
 
-def _regex(pattern):
-    pattern = re.sub(r"^(\./|/)+", "", pattern)
-    # Repeated wildcards mean one, and would make a failed match very slow.
-    pattern = re.sub(r"(\*\*/)+", "**/", re.sub(r"\*{3,}", "**", pattern))
-    if pattern.endswith("/"):
-        pattern += "**"
-    out, i = "", 0
-    while i < len(pattern):
-        if pattern.startswith("**/", i):
-            out, i = out + "(?:.*/)?", i + 3
-        elif pattern.startswith("**", i):
-            out, i = out + ".*", i + 2
-        else:
-            c = pattern[i]
-            out, i = out + {"*": "[^/]*", "?": "[^/]"}.get(c, re.escape(c)), i + 1
-    return out
+def _names(pattern):
+    """The folder names of a pattern. A trailing slash means everything below."""
+    pattern = re.sub(r"^!?(\./|/)*", "", pattern)
+    return (pattern + "**" if pattern.endswith("/") else pattern).split("/")
+
+
+class Glob:
+    """One pattern, matched name by name. One regular expression for the whole
+    path would take exponential time when wildcards repeat."""
+
+    def __init__(self, pattern):
+        names = _names(pattern)
+        if names[-1] == "**":
+            names.append("*")
+        self._parts = [None if name == "**" else re.compile(fnmatch.translate(name.replace("[", "[[]"))).match
+                       for name in names]
+
+    def match(self, names):
+        if not self._parts[-1](names[-1]):
+            return False
+        at = {0}  # how many names the parts so far can have used up
+        for part in self._parts:
+            if part is None:
+                at = set(range(min(at), len(names) + 1))
+            else:
+                at = {i + 1 for i in at if i < len(names) and part(names[i])}
+            if not at:
+                return False
+        return len(names) in at
 
 
 class Patterns:
@@ -135,13 +149,12 @@ class Patterns:
 
     def __init__(self, files):
         self.files = files
-        self._match, self._exclude = (
-            re.compile("(?:" + "|".join(map(_regex, group)) + r")\Z", re.S) if group else None
-            for group in ([f for f in files if f[0] != "!"], [f[1:] for f in files if f[0] == "!"]))
+        self._match = [Glob(f) for f in files if f[0] != "!"]
+        self._exclude = [Glob(f) for f in files if f[0] == "!"]
 
     def match(self, path):
-        return bool(self._match and self._match.match(path)
-                    and not (self._exclude and self._exclude.match(path)))
+        names = path.split("/")
+        return any(g.match(names) for g in self._match) and not any(g.match(names) for g in self._exclude)
 
 
 class Gate:
@@ -193,6 +206,9 @@ def _problem(data):
         files = pack.get("files")
         if not _is_text_list(files) or "!" in files or all(f[0] == "!" for f in files):
             return where + '"files" must be a list of patterns, with at least one that does not start with "!"'
+        wrong = next((f for f in files if any("**" in name and name != "**" for name in _names(f))), None)
+        if wrong:
+            return where + '** must be a whole folder name, as in src/**/*.py, and is not in %s' % _shown(wrong)
     if "before" in data and not _is_text_list(data["before"]):
         return '"before" must be a list of commands'
     return None
@@ -401,23 +417,26 @@ class Store:
     def _mac(self, root, name, data):
         """The proof that a command on this machine wrote this file for this
         folder. A file that came with the repo cannot have it."""
-        text = json.dumps([root, name, {k: v for k, v in data.items() if k != "mac"}], sort_keys=True)
+        text = json.dumps([root, name, data])
         return hmac.new(self._key(), text.encode(), hashlib.sha256).hexdigest()
 
     def post(self, root, name, data):
         """Write a signed file to the inbox."""
-        return put_in_inbox(root, name, json.dumps(dict(data, mac=self._mac(root, name, data))) + "\n")
+        data = json.dumps(data)
+        return put_in_inbox(root, name, json.dumps({"data": data, "mac": self._mac(root, name, data)}) + "\n")
 
     def read_post(self, root, path):
         """The content of an inbox file that `post` wrote, or {}."""
-        data = read_json(path)
-        mac = data.pop("mac", None)
+        post = read_json(path)
+        data, mac = post.get("data"), post.get("mac")
+        if not isinstance(data, str) or not isinstance(mac, str):
+            return {}
         try:
-            good = isinstance(mac, str) and hmac.compare_digest(
-                mac.encode("utf-8", "replace"), self._mac(root, os.path.basename(path), data).encode())
+            good = hmac.compare_digest(mac.encode("utf-8", "replace"),
+                                       self._mac(root, os.path.basename(path), data).encode())
         except NoKey:
-            good = False
-        return data if good else {}
+            return {}
+        return json.loads(data) if good else {}
 
     # -- sessions
 

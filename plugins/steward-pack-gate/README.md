@@ -51,7 +51,7 @@ Add `.steward/pack-gate.json` and commit it:
 ```
 
 - **`mode`**: see the table below.
-- **`packs`**: the packs that gate, each with its files. A pack name is lowercase, ends in `-stack-pack` and has at most 64 characters. `*` and `?` stay within one folder name, `**/` matches any depth including none, and `!` excludes. Exclude generated files here. `.git`, `.steward` and common dependency and cache folders never match.
+- **`packs`**: the packs that gate, each with its files. A pack name is lowercase, ends in `-stack-pack` and has at most 64 characters. `*` and `?` stay within one folder name, `**/` matches any depth including none and stands alone between slashes, and `!` excludes. Exclude generated files here. `.git`, `.steward` and common dependency and cache folders never match.
 - **`before`** (optional): commands that must wait for the review. They need a shell call of their own, with at most a `cd` before them. A call that the gate cannot read, for example because a quote is never closed, is denied when it holds all the words of such a command.
 
 The gate file that counts is the nearest one at or above the changed file. An invalid file blocks one finish with the cause; until you fix it, that folder is not gated.

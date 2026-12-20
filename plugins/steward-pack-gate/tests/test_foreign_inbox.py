@@ -7,6 +7,7 @@ import os
 import shutil
 import stat
 import sys
+import time
 import unittest
 
 from helpers import PACK, PASS, SCRIPT, GateTestCase
@@ -25,16 +26,20 @@ class ForeignInboxTests(GateTestCase):
         self.write(self.r, "app.py", BODY)
         self.inbox = self.r + "/.steward/inbox/"
 
-    def put(self, name, **data):
-        return self.write(self.r, ".steward/inbox/" + name, json.dumps(data))
+    def put(self, name, mac=None, **data):
+        """An inbox file in the right form, whose signature can only be guessed."""
+        post = {"data": json.dumps(data)}
+        if mac is not None:
+            post["mac"] = mac
+        return self.write(self.r, ".steward/inbox/" + name, json.dumps(post))
 
     def own(self, kind):
         return [self.inbox + n for n in os.listdir(self.inbox) if n.startswith(kind)]
 
     def test_records_and_acceptances_do_not_count(self):
-        for mac in ({}, {"mac": ""}, {"mac": "0" * 64}, {"mac": 5}, {"mac": "é"}):
-            self.put("accept-000000000001.json", pack=PACK, accepted="x", files={"app.py": SHA}, **mac)
-            self.put("record-000000000002.json", pack=PACK, verdicts=PASS, files={"app.py": SHA}, **mac)
+        for mac in (None, "", "0" * 64, 5, "é", "\ud800"):
+            self.put("accept-000000000001.json", pack=PACK, accepted="x", files={"app.py": SHA}, mac=mac)
+            self.put("record-000000000002.json", pack=PACK, verdicts=PASS, files={"app.py": SHA}, mac=mac)
             self.assertEqual(self.stop(self.r), "block", mac)
 
     def test_a_pause_does_not_count(self):
@@ -51,9 +56,10 @@ class ForeignInboxTests(GateTestCase):
         self.accept(self.r, "app.py")
         path = self.own("accept")[0]
         with open(path, encoding="utf-8") as f:
-            data = json.load(f)
+            post = json.load(f)
+        data = json.loads(post["data"])
         data["files"]["app.py"] = hashlib.sha256(b"a = 3\n").hexdigest()
-        self.put(os.path.basename(path), **data)
+        self.put(os.path.basename(path), mac=post["mac"], **data)
         self.write(self.r, "app.py", "a = 3\n")
         self.assertEqual(self.stop(self.r), "block")
 
@@ -66,6 +72,15 @@ class ForeignInboxTests(GateTestCase):
         shutil.copy(other + "/.steward/inbox/" + name, self.inbox if os.path.isdir(self.inbox)
                     else os.makedirs(self.inbox) or self.inbox)
         self.assertEqual(self.stop(self.r), "block")
+
+    def test_content_that_cannot_be_read_is_dropped(self):
+        for depth in (500, 950, 990, 1000, 5000, 200000):
+            deep = "[" * depth + "]" * depth
+            for text in (deep, '{"data": %s, "mac": "x"}' % deep, json.dumps({"data": deep, "mac": "0" * 64})):
+                for kind in ("accept", "record", "pause"):
+                    self.write(self.r, ".steward/inbox/%s-000000000001.json" % kind, text)
+                self.assertEqual(self.stop(self.r), "block")
+                self.assertEqual(self.own("accept") + self.own("record") + self.own("pause"), [])
 
     def test_the_key_is_private_and_stays(self):
         key = self.state + "/key"
@@ -98,8 +113,26 @@ class ForeignInboxTests(GateTestCase):
 
 
 class PatternTests(unittest.TestCase):
-    def test_repeated_wildcards_mean_one(self):
-        path = "/".join("d%d" % i for i in range(40)) + "/a.txt"
-        self.assertFalse(files.Patterns(["**/" * 30 + "*.py"]).match(path))
-        self.assertTrue(files.Patterns(["**/" * 30 + "*.txt"]).match(path))
-        self.assertTrue(files.Patterns(["****/a.txt"]).match(path))
+    def test_what_matches(self):
+        for pattern, yes, no in (
+                ("*.py", "a.py", "b/a.py"), ("**/*.py", "a.py", "a.pyc"), ("**/*.py", "b/c/a.py", "b/a.py/c"),
+                ("src/**/t/*.py", "src/t/a.py", "src/t/b/a.py"), ("src/**/t/*.py", "src/x/y/t/a.py", "t/a.py"),
+                ("src/", "src/a/b", "src"), ("/src/**", "src/a", "lib/src/a"), ("**/b", "a/b", "b/a"),
+                ("./a?.py", "ab.py", "a/.py"), ("a[1].py", "a[1].py", "a1.py"), ("*a*b.py", "xaxb.py", "xbxa.py"),
+                ("a\nb", "a\nb", "a")):
+            self.assertTrue(files.Patterns([pattern]).match(yes), (pattern, yes))
+            self.assertFalse(files.Patterns([pattern]).match(no), (pattern, no))
+        self.assertFalse(files.Patterns(["**/*.py", "!vendor/**"]).match("vendor/a.py"))
+
+    def test_wildcards_stay_fast(self):
+        path = "/".join(["folder"] * 40) + "/" + "a" * 200
+        begin = time.perf_counter()
+        for pattern in ("**/" * 30 + "a*c", "**/*/" * 30 + "a*c", "**/f*/" * 30 + "a*", "**/" + "*a" * 60 + "c"):
+            self.assertFalse(files.Patterns([pattern + "x"]).match(path))
+            files.Patterns([pattern]).match(path)
+        self.assertLess(time.perf_counter() - begin, 1)
+
+    def test_two_stars_inside_a_name_are_refused(self):
+        for pattern in ("src/**.py", "a**/b.py", "***/a.py", "!x**"):
+            self.assertIn("whole folder name", files._problem(
+                {"mode": "hard", "packs": {PACK: {"files": ["*.py", pattern]}}}))
