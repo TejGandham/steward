@@ -30,7 +30,7 @@ pi gets it with the marketplace package: `pi install git:github.com/Engen-Tech/p
 Ask the agent:
 
 - "Run kaizen on this repo."
-- "Add this lesson to the billing pack: a refund names the charge it belongs to."
+- "Use kaizen to add this lesson to the billing pack: a refund names the charge it belongs to."
 
 The agent lists the markers, groups the reasons, adds or proposes rules, and reports. Added rules stay in the working tree for you to review and commit. To undo one, delete its line from every copy of the pack.
 

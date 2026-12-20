@@ -1,6 +1,6 @@
 ---
 name: kaizen
-description: Improve stack packs from the PACK-OVERRIDE markers that keep coming back in a repo. Adds rules to the repo's own packs and proposes every other change. Use when asked to run kaizen, to improve or sharpen the stack packs, to look at repeated overrides, or to turn a lesson into a pack rule.
+description: The way to add a rule to a stack pack (a skill whose name ends in -stack-pack). Use before you add or change any rule in such a pack, when a lesson should go into a pack, when asked to run kaizen or to improve the stack packs, and to look at repeated PACK-OVERRIDE markers. Its script gives the rule an id that was never used and writes it to every copy of the pack; a rule added by hand can bring a retired id back.
 ---
 
 # Kaizen
