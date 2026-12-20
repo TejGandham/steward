@@ -1,6 +1,6 @@
 # steward
 
-Steward is a set of plugins for coding agents. They make the main agent hand work to subagents, keep its writing plain, give it rules for good code, and run primary and secondary sessions for work that spans several repos. They run on Claude Code, GitHub Copilot, Codex and pi, except orchestration, which is Claude Code only.
+Steward is a set of plugins for coding agents. They make the main agent hand work to subagents, keep its writing plain, give it rules for good code, keep docs and rules up to date, and run primary and secondary sessions for work that spans several repos. They run on Claude Code, GitHub Copilot, Codex and pi, except orchestration, which is Claude Code only.
 
 This repo is where the plugins are built. You install them from the Engen-Tech marketplace, [Engen-Tech/plugin-marketplace](https://github.com/Engen-Tech/plugin-marketplace). The marketplace id of each plugin ends in `@engen-tech`.
 
@@ -25,6 +25,8 @@ This repo is where the plugins are built. You install them from the Engen-Tech m
 - **[steward-orchestration](plugins/steward-orchestration/README.md)**: primary and secondary session roles for initiatives that span several sessions. Claude Code only.
 - **[steward-pack-gate](plugins/steward-pack-gate/README.md)**: makes sure that changed files are reviewed against the stack packs your repo names, before the agent finishes or runs a command such as a push. A repo switches it on with a file. Claude Code and Codex only.
 - **[development-dojo](plugins/development-dojo/README.md)**: stack packs, which are short rule sets with a review checklist, for Python, FastAPI, Go naming, Vue, and writing less code. Skills only.
+- **[steward-kaizen](plugins/steward-kaizen/README.md)**: improves your repo's own stack packs from the overrides that keep coming back, or from a lesson you give it. It adds rules, and only proposes to change or loosen one.
+- **[steward-doc-gardner](plugins/steward-doc-gardner/README.md)**: corrects docs that no longer match the code. It leaves dated notes, plans, decisions and changelogs as they are.
 
 Each plugin README says what it ships on each harness and how to configure it.
 
@@ -37,6 +39,8 @@ No plugin declares a dependency on another, so you install each one yourself. Pi
 | Plain prose only | plainlanguage, steward-prose-gate |
 | Delegation | plainlanguage, steward-delegation; add steward-prose-gate to enforce the prose half of the edict |
 | Rules for writing and reviewing code | development-dojo; add steward-delegation so that the agent and its subagents are told to use it, and steward-pack-gate to make the review certain (Claude Code, Codex) |
+| Stack packs that improve with use | steward-kaizen, in a repo that has its own packs |
+| Docs that match the code | steward-doc-gardner |
 | Orchestration (Claude Code) | plainlanguage, steward-prose-gate, steward-delegation, steward-orchestration |
 
 A plugin never fails because another one is missing. The delegation edict and the prose gate's block messages name the plainlanguage skill, but both work without it: steward-delegation tells the agent to apply its short writing rules instead. steward-orchestration tells you once when steward-delegation is missing.
@@ -55,6 +59,8 @@ claude plugin install steward-delegation@engen-tech --scope user
 claude plugin install steward-orchestration@engen-tech --scope user
 claude plugin install development-dojo@engen-tech --scope user
 claude plugin install steward-pack-gate@engen-tech --scope user
+claude plugin install steward-kaizen@engen-tech --scope user
+claude plugin install steward-doc-gardner@engen-tech --scope user
 ```
 
 Use the HTTPS URL as shown. If you use several `CLAUDE_CONFIG_DIR` profiles, install once per profile.
@@ -67,6 +73,8 @@ copilot plugin install plainlanguage@engen-tech
 copilot plugin install steward-prose-gate@engen-tech
 copilot plugin install steward-delegation@engen-tech
 copilot plugin install development-dojo@engen-tech
+copilot plugin install steward-kaizen@engen-tech
+copilot plugin install steward-doc-gardner@engen-tech
 ```
 
 Close running Copilot sessions before you install, remove or replace a plugin. A running session keeps the hooks of a deleted plugin folder, and Copilot then denies every edit and shell command in it. Copilot lists steward-orchestration too, because it reads the same catalog, but nothing in it runs on Copilot. steward-pack-gate does not support Copilot yet. Do not install either one there.
@@ -80,6 +88,8 @@ codex plugin add steward-prose-gate@engen-tech
 codex plugin add steward-delegation@engen-tech
 codex plugin add development-dojo@engen-tech
 codex plugin add steward-pack-gate@engen-tech
+codex plugin add steward-kaizen@engen-tech
+codex plugin add steward-doc-gardner@engen-tech
 ```
 
 Codex does not run the hooks of a plugin you have not trusted. In an interactive session, review and trust each plugin's hooks with `/hooks`, and again after each plugin update: Codex records trust against the hook's current hash and skips a hook that is back in review. In `codex exec`, hooks of an untrusted plugin are skipped silently: no edict, no gate, no warning. For automation, run `codex exec --dangerously-bypass-hook-trust`. The Codex docs name that flag for vetted automation.

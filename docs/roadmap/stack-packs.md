@@ -11,7 +11,7 @@ Coding agents running under steward should write and review work against short e
 - Steward owns the packs outright, with no hatch compatibility **(operator decided)**.
 - The first domain is development: the plugin `development-dojo`. Every domain plugin is named `<domain>-dojo`, because it can hold more than stack packs **(operator decided)**. The structure leaves room for other domain-specific packs **(operator decided)**.
 - Gating on packs is available and optional. It runs as harness hooks and does not assume git. The first version covers Claude Code and Codex; pi and GitHub Copilot follow soon after **(operator decided)**.
-- Kaizen and doc-gardner are ported too **(operator decided)**. Each gets its own design after this one.
+- Kaizen and doc-gardner are ported too **(operator decided)**. Their design is in `doc-gardner-and-kaizen.md`.
 
 ## Constraints
 
@@ -55,7 +55,7 @@ The gate rests on the agent's own statement that a review took place. It stops a
 | Content | `<domain>-dojo` (first: `development-dojo`) | Skills only. No hooks, agents or scripts | Nothing else |
 | Use | `steward-delegation` (exists) | One edict rule, one sentence in the profiles that write or review | The name suffix `-stack-pack`, never a domain or a pack |
 | Enforcement | `steward-pack-gate` (new, optional) | One skill, one script, and the hook wiring per harness | The pack contract and the repo's gate file |
-| Upkeep | `steward-kaizen`, `steward-doc-gardner` (later) | One agent and one skill each | The pack contract (kaizen); nothing about packs (doc-gardner) |
+| Upkeep | `steward-kaizen`, `steward-doc-gardner` | One skill and one script each | The pack contract (kaizen); nothing about packs (doc-gardner) |
 
 Useful installs: packs alone (the model picks them from their descriptions), packs with `steward-delegation` (agents are told to use them), and either one with `steward-pack-gate`.
 
@@ -271,8 +271,6 @@ The script and its messages stay the same; each harness adds only an adapter.
 
 1. The pi and GitHub Copilot adapters for the gate, with the runs above.
 2. The `go-htmx` and `angular` packs.
-3. `steward-doc-gardner`, after fixing its rewrite of dated research records.
-4. `steward-kaizen`, once there are override markers to learn from.
 
 ## Non-goals
 

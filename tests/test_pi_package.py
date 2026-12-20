@@ -11,6 +11,10 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+# Plugins whose skills/ folder pi must not load: the first has its own pi/skills,
+# the others do not run on pi.
+SKILLS_NOT_FOR_PI = {"steward-delegation", "steward-orchestration", "steward-pack-gate"}
+
 
 class PiPackageManifestTests(unittest.TestCase):
     def setUp(self):
@@ -33,7 +37,8 @@ class PiPackageManifestTests(unittest.TestCase):
                 self.assertNotRegex(skill.read_text(encoding="utf-8"), r"(?m)^name: orchestrat", skill)
 
     def test_every_plugin_with_pi_skills_is_listed(self):
-        found = [*REPO_ROOT.glob("plugins/*/pi/skills"), *REPO_ROOT.glob("plugins/*-dojo/skills")]
+        found = [*REPO_ROOT.glob("plugins/*/pi/skills"),
+                 *(p for p in REPO_ROOT.glob("plugins/*/skills") if p.parent.name not in SKILLS_NOT_FOR_PI)]
         self.assertEqual(sorted(self.pkg["pi"]["skills"]),
                          sorted("./" + str(p.relative_to(REPO_ROOT)) for p in found))
 

@@ -39,7 +39,8 @@ Both rest on one idea: **the agent judges, and a script does the writing.** The 
 
 - it is a record, or a section with a date in it changed;
 - the real doc is not the one that `start` copied or that this run wrote, because then somebody else changed it;
-- it is new, empty or a link, or it lies outside the root.
+- it is new, empty or a link, or it lies outside the root;
+- a dated section moved past an undated heading.
 
 **`apply` fails when a record or a dated section changed on disk since `start`**, and names it: somebody edited the real doc by hand. It does this even when no copy changed. The gardner then says in the report what changed; it does not put the text back, because the edit may be the operator's.
 
@@ -58,11 +59,11 @@ The run folder is inside the work tree because some sandboxes allow writes only 
 | its name, or a folder above it, carries a date | `notes/2026-10-31-wiring.md` |
 | a folder above it is named `adr`, `adrs`, `archive`, `decisions`, `design-docs`, `designs`, `incidents`, `plans`, `postmortems`, `proposals`, `research`, `rfcs`, `roadmap` or `specs` | `docs/plans/search.md` |
 | it is a changelog, release notes or history file | `CHANGELOG.md` |
-| one of its first 20 lines is a `Key: value` line with a date | `Status: approved, 2026-12-20` |
+| one of its first 20 lines is a `Key: value` line with a date, and the key says when something was written, found or decided (`status`, `date`, `created`, `observed`, `decided` and the like) | `Status: approved, 2026-12-20` |
 
 A key that says when a living doc was last touched (`updated`, `last_updated`, `last_reviewed`, `last_verified`, `lastmod`) does not count.
 
-**A dated section in a living doc** is a record too. When a section's text or heading carries a full date outside a code block, the whole section stays byte for byte, and a dated heading also covers its subsections. A date is `2026-10-31`, `31 October 2026` or `October 31, 2026`.
+**A dated section in a living doc** is a record too. When a section's text or heading carries a full date outside a code block, the whole section stays byte for byte, and a dated heading also covers its subsections. A date is `2026-10-31`, `31 October 2026` or `October 31, 2026`. In text, a date that is part of a path or file name does not count: living docs often link to dated plans, and broken links are what the gardner corrects.
 
 These rules hold back too much rather than too little. The report therefore lists what was held back, and `.steward/doc-gardner.json` corrects it:
 
@@ -70,7 +71,7 @@ These rules hold back too much rather than too little. The report therefore list
 {"living": ["docs/roadmap/**"], "records": ["docs/benchmarks/**"], "skip": ["docs/generated/**"]}
 ```
 
-`living` switches all the rules above off for a file, `records` adds one, and `skip` takes a file out of the docs. `skip` wins over `records`, and `records` over `living`. The script reads the file at `start` only, and stops when it is not valid.
+`living` switches all the rules above off for a file, the one for dated sections too, `records` adds one, and `skip` takes a file out of the docs. `skip` wins over `records`, and `records` over `living`. The script reads the file at `start` only, and stops when it is not valid.
 
 When a record could mislead a reader, the gardner puts the current fact in a living doc and lists the record under "Records overtaken".
 
@@ -91,10 +92,10 @@ Everything else is reported and not edited: speculation, repetition, a pointer t
 
 `kaizen.py start <root> [--pack <SKILL.md>]...` comes first in every run. It copies the repo's packs to `.steward/kaizen/<run>/`, a folder like doc-gardner's, and lists the markers, grouped by rule.
 
-- **Where:** the files git tracks or would track, or a walk of the folder. A marker counts in a comment. In a prose file only an HTML comment counts, because prose explains the marker. Packs themselves do not count.
+- **Where:** the files git tracks or would track, or a walk of the folder. Binary files and files over 1 MB are skipped and counted. A marker counts in a comment, but not in quotes there, because test data holds markers in strings. In a prose file only an HTML comment counts, because prose explains the marker. Packs themselves do not count.
 - **Not evidence:** a placeholder such as `<reason>`, an empty reason, or an id that is not `<prefix>.<n>`. They are listed apart with their place.
 - **Copies:** markers with the same id, the same reason and the same three lines on each side are shown as one, with all places.
-- **Origin:** the commit that brought the marker in, found by its text and not by the last change to the line. "Not committed" and "unknown" are said as such.
+- **Origin:** the commit that brought the marker in, found by its text and not by the last change to the line, also under the file's earlier names. It is looked up for at most 200 markers. "Not committed" and "unknown" are said as such.
 - **Commit messages** that carry a marker are listed apart, because the place they speak of may be gone.
 - **Rules:** the text of the rule, from the repo's packs and from the packs given with `--pack`. The agent knows where its loaded packs are; the script does not look for other plugins. Without the pack the output says that the rule text was not given.
 
@@ -121,7 +122,7 @@ The operator can also hand kaizen a lesson directly. Then it needs no markers: i
 - It appends one line to the `Review checklist` of every copy of that pack in the repo, and changes no other byte.
 - It finds the repo's packs in the harnesses' project skill folders. A pack elsewhere in the repo is named with its path.
 - It gives the next number after every id of that prefix in the pack, in `retired-rules.txt`, in the markers, and in the pack's git history, so an id never comes back.
-- It refuses: a pack outside the repo, copies that differ, a file that breaks the pack contract in `stack-packs.md` or would grow past 3,500 bytes, text of more than one line, and text that names another rule's id.
+- It refuses: a pack outside the repo, copies that differ, a file that breaks the pack contract in `stack-packs.md` or would grow past 3,500 bytes, text of more than one line, and text that holds anything shaped like a rule id, which includes `python3.9`.
 - It prints the line and the files. Taking the line out again is the undo.
 
 `kaizen.py check <run>` ends the run. It fails, and names the pack and the rule, when anything in the repo's packs differs from the copy except lines that `add` wrote: a rule that was changed or removed, a narrower `Applies when`, another description.
