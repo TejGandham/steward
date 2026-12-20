@@ -525,9 +525,9 @@ class Store:
 
     def empty_inbox(self, root):
         """Move reviewed and accepted versions out of the inbox."""
+        self.make_key()
         if inbox_problem(root):
             return
-        self.make_key()
         own = own_files(os.path.join(root, INBOX), "inbox")
         for path in own:
             if not os.path.basename(path).startswith(("record-", "accept-")):
