@@ -1,0 +1,12 @@
+{
+  "mode": "hard",
+  "packs": {
+    "code-minimalism-stack-pack": {
+      "files": ["**/*.py", "**/*.ts", "**/*.sh"]
+    },
+    "python-stack-pack": {
+      "files": ["**/*.py"]
+    }
+  },
+  "before": ["git push", "gh pr create"]
+}
