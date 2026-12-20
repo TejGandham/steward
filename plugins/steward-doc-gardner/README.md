@@ -86,7 +86,7 @@ If you edit a living doc during a run, your edit stays. The script refuses the c
 - The gardner reads code and does not run it. It does not read docs outside the repo.
 - It corrects docs that exist. It creates, moves and deletes none.
 - The script does not report a new file that somebody adds to the real docs during a run.
-- In a `.rst` file a date in a code block counts too.
+- In `.rst` and `.txt` files a date in a code block counts too.
 
 Runs are in `.steward/doc-gardner/` in the repo and ignore themselves in git. `start` removes runs that were not used for seven days.
 

@@ -297,6 +297,14 @@ class PastTheScriptTests(ApplyCase):
         self.assertEqual(self.names(self.title), [GUIDE, NOTE])
         self.assertIn('"Findings of 2026-10-31"', self.out)
 
+    def test_both_when_no_copy_changed(self):
+        self.edit(NOTE, "not yet ", "", self.root)
+        self.edit(GUIDE, "no pack verb", "a pack verb", self.root)
+        self.apply(code=1)
+        self.assertEqual(self.names(self.title), [GUIDE, NOTE])
+        self.assertIn("Written: none", self.out)
+        self.assertIn("Refused: none", self.out)
+
     def test_after_the_run_wrote_the_doc(self):
         self.correct()
         self.apply()
