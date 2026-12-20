@@ -75,7 +75,7 @@ Search the repo for places that the new rule would flag today, and list them in 
 python3 <this skill's folder>/scripts/kaizen.py add <run folder> <pack name> '<rule>'
 ```
 
-Use single quotes, because the shell runs backticks inside double quotes. Write an apostrophe in the rule as `'\''`. The script sets the id and writes the line to every copy of the pack. When it refuses, it changed nothing: mend the text if that is the cause, otherwise report the rule as a proposal. Never write the line by hand.
+Use single quotes, because the shell runs backticks inside double quotes. Write an apostrophe in the rule as `'\''`. The script sets the id and writes the line to every copy of the pack. When it refuses, it changed nothing. Mend the text if that is the cause. If a sandbox keeps a skill folder read-only, ask for approval to run the same command outside it. Otherwise, or without the approval, report the rule as a proposal. Never write the line by hand.
 
 To take an added rule out again, delete that line from every file that `add` named.
 
