@@ -1,5 +1,7 @@
 """`check`: fails for every change to a pack that `add` did not make, and for a damaged run."""
 
+import hashlib
+import json
 import os
 import shutil
 import unittest
@@ -133,6 +135,40 @@ class DamagedRunTests(KaizenTestCase):
         copy = next(name for name in os.listdir(self.run_folder) if len(name) == 64)
         with open(os.path.join(self.run_folder, copy), "a", encoding="utf-8") as f:
             f.write("x")
+        self.assert_unusable()
+
+    def test_copy_that_is_not_in_the_run_folder(self):
+        pipe = os.path.join(self.tmp, "pipe")
+        os.mkfifo(pipe)
+        with open(self.state, encoding="utf-8") as f:
+            text = f.read()
+        copy = next(name for name in os.listdir(self.run_folder) if len(name) == 64)
+        with open(self.state, "w", encoding="utf-8") as f:
+            f.write(text.replace(copy, pipe))
+        self.assert_unusable()
+        with open(self.state, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.unlink(os.path.join(self.run_folder, copy))
+        os.symlink(pipe, os.path.join(self.run_folder, copy))
+        self.assert_unusable()
+
+    def test_copy_that_is_no_pack(self):
+        data = b"no pack\n"
+        name = hashlib.sha256(data).hexdigest()
+        with open(os.path.join(self.run_folder, name), "wb") as f:
+            f.write(data)
+        self.write("x-stack-pack/SKILL.md", data)
+        with open(self.state, "w", encoding="utf-8") as f:
+            json.dump({"given": [], "packs": {PACK: {"files": {"x-stack-pack/SKILL.md": name},
+                                                     "added": [f"- [ ] bill.3 — {RULE}"]}}}, f)
+        self.write("x-stack-pack/SKILL.md", data + f"- [ ] bill.3 — {RULE}\n".encode())
+        self.assert_unusable()
+
+    def test_run_behind_a_link(self):
+        run = self.run_folder
+        self.run_folder = os.path.join(self.tmp, "other", ".steward", "kaizen", "run")
+        os.makedirs(os.path.dirname(self.run_folder))
+        os.symlink(run, self.run_folder)
         self.assert_unusable()
 
     def test_folder_that_is_no_run(self):

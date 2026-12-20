@@ -99,7 +99,7 @@ class KaizenTestCase(unittest.TestCase):
 
     def run_script(self, *args, code=0, cwd=None):
         done = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=cwd or self.tmp, env=self.env,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
         self.out = done.stdout.decode("utf-8")
         self.err = done.stderr.decode("utf-8")
         self.assertNotIn("Traceback", self.err)
