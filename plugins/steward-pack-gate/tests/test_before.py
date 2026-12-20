@@ -1,0 +1,125 @@
+"""Commands that the gate file names in `before`."""
+
+import os
+import unittest
+
+from helpers import GateTestCase
+
+OPEN_DENIED = [
+    "git push", "git push origin main", "cd x && git push", "git -C . push", "git -c a=b push",
+    "git --no-pager -C . -c a=b push", "/usr/bin/git push", "FOO=1 ./deploy.sh", "env A=1 ./deploy.sh",
+    "env -i A=1 ./deploy.sh", "env -u A ./deploy.sh", "sudo -u me ./deploy.sh", "time -p git push",
+    "sudo env A=1 time bash ./deploy.sh", "bash ./deploy.sh", "bash -x ./deploy.sh", "sh deploy.sh",
+    "cd x; ./deploy.sh | tee log", "cd x\n./deploy.sh", "if git push; then echo; fi", "! git push",
+    "(cd x && git push)", "{ git push; }", "2>&1 git push", ">log git push", "git \\\n  push",
+    "git 'push'", '"git" push', "git push 2>&1 | tail -3", "git push # now",
+    "cat <<'E' > b.md\ntext\nE\ngit push",
+]
+NOT_THE_COMMAND = [
+    "git pushx", "git status", "echo git push", "git commit -m 'then git push'",
+    'git commit -m "then\ngit push\n"', "cat <<'E' > b.md\ngit push\nE", "cat <<-E > b.md\n\tgit push\n\tE",
+    'cat <<"A B" > b.md\ngit push\nA B', "ls # ./deploy.sh", "ls # it's\necho ok", "echo a\\;git push",
+    "cat deploy.sh", "git log --grep push", "echo $((1<<2))", "cat <<<x", "echo $'it\\'s git push'",
+    "cp deploy.sh x", "git stash push", "echo a#b",
+]
+COMBINED = [
+    "make && ./deploy.sh", "git commit -m 'a b' && git push", "echo a\ngit push", "echo a; git push",
+    "echo a & git push", "true || git push", "echo y | git push", "git push && git push",
+    "cat <<E > app.py\nx\nE\ngit push", "for x in a; do git push; done", "echo $((1<<2)); git push",
+    "cd x && make && git push", "echo a 2>&1 && git push", "echo $(git push)", "A=1; git push",
+]
+
+
+class OpenFileTests(GateTestCase):
+    def setUp(self):
+        super().setUp()
+        self.r = self.started()
+        self.write(self.r, "app.py", "a = 2\n")
+
+    def test_denied(self):
+        for command in OPEN_DENIED:
+            with self.subTest(command):
+                self.assertEqual(self.bash(self.r, command), "deny")
+
+    def test_not_the_command(self):
+        for command in NOT_THE_COMMAND:
+            with self.subTest(command):
+                self.assertEqual(self.bash(self.r, command), "ok")
+
+    def test_the_message_asks_for_the_review(self):
+        self.bash(self.r, "git push")
+        self.assertTrue(self.printed("review"))
+        self.assertTrue(self.printed("accept"))
+        self.assertFalse(self.printed("pause"))
+        self.assertIn(self.r + "/app.py", self.message)
+
+    def test_checked_in_subagents_and_on_codex(self):
+        self.assertEqual(self.bash(self.r, "git push", agent_id="a1"), "deny")
+        self.assertEqual(self.bash(self.r, "git push", harness="codex"), "deny")
+
+    def test_only_accept_or_a_review_opens_it(self):
+        self.ok(self.cli(self.r, "pause", "a question"))
+        self.assertEqual(self.bash(self.r, "git push"), "deny")
+        self.assertEqual(self.stop(self.r), "told")
+        for i in range(4):
+            self.stop(self.r, active=i > 0)
+        self.assertEqual(self.bash(self.r, "git push"), "deny")
+        self.accept(self.r, "app.py")
+        self.assertEqual(self.bash(self.r, "git push"), "ok")
+
+    def test_a_denied_command_does_not_count_as_a_block(self):
+        for _ in range(4):
+            self.bash(self.r, "git push")
+        self.assertEqual([self.stop(self.r, active=i > 0) for i in range(4)], ["block"] * 3 + ["told"])
+
+    def test_script_reached_from_another_folder(self):
+        os.makedirs(self.r + "/sub")
+        self.write(self.r, "deploy.sh", "")
+        self.assertEqual(self.bash(self.r + "/sub", "../deploy.sh"), "deny")
+        self.assertEqual(self.bash(self.r, "cd sub && ../deploy.sh"), "deny")
+        self.assertEqual(self.bash(self.tmp, self.r + "/deploy.sh"), "deny")
+
+    def test_open_file_in_another_folder_of_the_session(self):
+        clean = self.repo("clean")
+        self.assertEqual(self.bash(clean, "git push"), "deny")
+        self.assertIn(self.r + "/app.py", self.message)
+
+    def test_folder_that_does_not_name_the_command(self):
+        other = self.started("other", before=None)
+        self.write(other, "app.py", "a = 3\n")
+        self.accept(self.r, "app.py")
+        self.assertEqual(self.bash(self.r, "git push"), "ok")
+
+
+class NothingOpenTests(GateTestCase):
+    def test_alone_or_combined(self):
+        r = self.started()
+        self.write(r, "app.py", "a = 2\n")
+        self.ok(self.review(r, "app.py"))
+        for command in ("git push", "cd x && git push", "git push && echo done"):
+            with self.subTest(command):
+                self.assertEqual(self.bash(r, command), "ok")
+        for command in COMBINED:
+            with self.subTest(command):
+                self.assertEqual(self.bash(r, command), "deny")
+                self.assertIn("shell call of its own", self.message)
+                self.assertFalse(self.printed("review"))
+
+    def test_no_file_is_read_for_other_commands(self):
+        r = self.started()
+        before = {n: os.stat(os.path.join(self.state, "sessions", n)).st_mtime_ns
+                  for n in os.listdir(self.state + "/sessions")}
+        os.chmod(r + "/app.py", 0)
+        self.assertEqual(self.bash(r, "ls"), "ok")
+        after = {n: os.stat(os.path.join(self.state, "sessions", n)).st_mtime_ns
+                 for n in os.listdir(self.state + "/sessions")}
+        self.assertEqual(before, after)
+
+    def test_without_before(self):
+        r = self.started(before=None)
+        self.write(r, "app.py", "a = 2\n")
+        self.assertEqual(self.bash(r, "make && git push"), "ok")
+
+
+if __name__ == "__main__":
+    unittest.main()
