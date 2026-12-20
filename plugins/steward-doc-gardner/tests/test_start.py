@@ -20,9 +20,9 @@ class RecordRuleTests(GardnerTestCase):
     def test_a_date_in_the_path(self):
         dated = ["notes/2026-10-31-wiring.md", "notes/2026_10_31.md", "log/20261031/a.md", "2026-10-31/b.md",
                  "notes/31 October 2026.md", "notes/october-31-2026.md", "notes/10-31-2026.md", "notes/31.10.2026-x.md",
-                 "posts/2026/10/31/a.md"]
+                 "posts/2026/10/31/a.md", "notes/2026-1-5-x.md"]
         undated = ["notes/wiring.md", "notes/2026-13-31.md", "notes/v1.2026.md", "notes/120261031.md",
-                   "notes/2026-10.md"]
+                   "notes/2026-10.md", "docs/2026.1.5/a.md"]
         for name in dated + undated:
             self.write(name)
         self.assertEqual(self.living(*dated, *undated), undated)
@@ -55,7 +55,8 @@ class RecordRuleTests(GardnerTestCase):
                    "e.md": "x\n" * 19 + "Decided: 2026-10-31\n",
                    "e2.md": "# T\n\n**Found by:** a reviewer, 2026-10-31\n",
                    "e3.md": "+++\ntitle = \"T\"\ndate = 2026-10-31\n+++\n\n# T\n\nWe use Postgres.\n",
-                   "e4.md": "+++\ndate=2026-10-31T10:00:00Z\n+++\n# T\n"}
+                   "e4.md": "+++\ndate=2026-10-31T10:00:00Z\n+++\n# T\n",
+                   "e5.md": "\ufeffDate: 2026-10-31\n\n# T\n"}
         others = {"f.md": "# T\n\nStatus: approved\n",
                   "g.md": "---\nlast_updated: 2026-10-31\n---\n# T\n",
                   "h.md": "---\nupdated: 2026-10-31\nlast_reviewed: 2026-10-31\nlast-verified: 2026-10-31\n"
@@ -67,12 +68,14 @@ class RecordRuleTests(GardnerTestCase):
                   "m.md": "# T\n\nStatus: see [the plan](../plans/2026-10-31-search.md)\n",
                   "n.md": "# T\n\nVPN: one provider, installed 2026-10-31\n",
                   "o.md": "+++\ntitle = \"T\"\nlastmod = 2026-10-31\n+++\n# T\n",
-                  "p.md": "---\n# made by a tool\nupdated: 2026-10-31\n---\n# T\n"}
+                  "p.md": "---\n# made by a tool\nupdated: 2026-10-31\n---\n# T\n",
+                  "q.md": "# T\n\n```yaml\ncreated: 2026-10-31\n```\n",
+                  "r.md": "# T\n\n**Last updated:** 2026-10-31\n\nRun make.\n"}
         for name, text in {**records, **others}.items():
             self.write(name, text)
         self.assertEqual(self.living(*records, *others), list(others))
         self.assertEqual(set(self.reasons().values()), {"dated line at the top"})
-        self.assertEqual([line for line in self.listed("Dated sections in living docs") if line[0] in "ghop"], [])
+        self.assertEqual([line for line in self.listed("Dated sections in living docs") if line[0] in "ghopqr"], [])
 
     def test_folders_above_the_root_do_not_count(self):
         root = os.path.join(self.tmp, "2026-10-31", "plans", "node_modules", ".x", "repo")
@@ -107,9 +110,9 @@ class ConfigTests(GardnerTestCase):
     def test_a_date_in_a_file_name_does_not_lock_the_text_around_it(self):
         links = ["[plan](../plans/2026-10-31-search.md)", "`docs/2026-10-31.md`", "`2026-10-31_wiring.txt`",
                  "https://example.com/2026-10-31/post", "`log/2026-10-31/`", "report-2026-10-31.html",
-                 "https://example.com/2026/10/31/post", "version 1.10.2", "10.31.20261"]
+                 "https://example.com/2026/10/31/post", "version 1.10.2", "10.31.20261", "release 2026.1.5"]
         dates = ["2026-10-31", "(2026-10-31)", "2026-10-31.", "On 2026-10-31. Then", "2026-10-31T10:00Z",
-                 "2026/10/31", "2026.10.31", "10/31/2026", "31.10.2026", "1-2-2026.",
+                 "2026-1-5", "2026/10/3", "2026/10/31", "2026.10.31", "10/31/2026", "31.10.2026", "1-2-2026.",
                  "2026-10-31/2026-11-02", "_2026-10-31_", "`2026-10-31`", "2026-10-31 - done",
                  "[plan](../plans/2026-10-31-search.md), checked 2026-11-02"]
         texts = ["## S%d\n\n%s\n\n" % (i, text) for i, text in enumerate(links + dates)]
@@ -126,6 +129,14 @@ class ConfigTests(GardnerTestCase):
         self.edit("a.md", "not yet", "done")
         self.apply()
         self.assertEqual(self.read("a.md"), b"# T\n\nSeen 2026-10-31: done.\n")
+
+    def test_the_lists_win_over_the_licence_rule(self):
+        for name in ("a/notices.md", "b/notices.md", "c/notices.md"):
+            self.write(name)
+        self.configure(living=["a/*"], records=["b/*"])
+        self.start()
+        self.assertEqual((self.names("Living docs"), list(self.reasons()), self.names("Left out")),
+                         (["a/notices.md"], ["b/notices.md"], ["c/notices.md"]))
 
     def test_patterns(self):
         names = ["a.md", "d/a.md", "d/e/a.md", "d/e/f/a.md", "d/[x].md", "d/x.md", "D/a.md"]
@@ -270,9 +281,11 @@ class BrokenLinkTests(GardnerTestCase):
 
     def test_links_to_a_missing_file_or_folder(self):
         self.assertEqual(self.broken("# T\r\n\r\n[a](gone.md) and ![b](../img/b%20c.png \"B\")\r\n"
-                                     "[`c`](<my file.md>), [d](sub/#part), [e](x_(y).md?raw=1)\r\n\r\n[f]: ./f.md\r\n"), [
+                                     "[`c`](<my file.md>), [d](sub/#part), [e](x_(y).md?raw=1)\r\n\r\n[f]: ./f.md\r\n"
+                                     "[g]: <g h.md>\r\n"), [
             ["docs/a.md:3", "gone.md"], ["docs/a.md:3", "../img/b%20c.png"], ["docs/a.md:4", "my file.md"],
-            ["docs/a.md:4", "sub/#part"], ["docs/a.md:4", "x_(y).md?raw=1"], ["docs/a.md:6", "./f.md"]])
+            ["docs/a.md:4", "sub/#part"], ["docs/a.md:4", "x_(y).md?raw=1"], ["docs/a.md:6", "./f.md"],
+            ["docs/a.md:7", "g h.md"]])
 
     def test_links_that_are_fine_or_that_the_script_cannot_judge(self):
         for name in ("docs/b c.md", "docs/sub/c.md", "img/x_(y).png", "LICENSE"):
@@ -281,7 +294,8 @@ class BrokenLinkTests(GardnerTestCase):
                      "[a](../img/x_(y).png)", "[a](../LICENSE)", "[a](#part)", "[a]()", "[a](/docs/gone)",
                      "[a](https://example.com/gone.md)", "[a](mailto:a@example.com)", "[a](../../issues)",
                      "[a]({{ url }})", "[a]($HOME/gone.md)", "`[a](gone.md)`", "```\n[a](gone.md)\n```",
-                     "[^1]: gone.md", "x [a] (gone.md)"):
+                     "[^1]: gone.md", "x [a] (gone.md)", "\\[a\\](gone.md)", "``[a](gone.md)``",
+                     "[a](%2Fgone)", "[a]: <b c.md>"):
             with self.subTest(text):
                 self.assertEqual(self.broken("# T\n\n%s\n" % text), [])
 

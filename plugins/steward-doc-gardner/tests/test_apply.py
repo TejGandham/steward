@@ -1,5 +1,6 @@
 """apply and undo: what is written, what is refused, what was changed past the script."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -248,6 +249,13 @@ class DatedSectionTests(ApplyCase):
         self.apply()
         self.assertIn(b"\ny\n", self.read(GUIDE))
 
+    def test_many_edited_sections_stay_fast_and_the_reason_short(self):
+        self.write("log.md", "# Log\n\n" + "".join("## 2026-10-31\n\nx%d\n\n" % i for i in range(30_000)))
+        self.start()
+        self.edit("log.md", "\nx", "\ny")
+        self.assertRefused("log.md", '"2026-10-31"', "and 29990 more")
+        self.assertLess(len(self.out), 3000)
+
     def test_what_is_a_section(self):
         date = "2026-10-31"
         for name, text, heading in [
@@ -257,6 +265,11 @@ class DatedSectionTests(ApplyCase):
             ("b2.md", "## Log %s\n\nWe chose:\n> quote\nand more\n---\nEDIT\n" % date, "Log " + date),
             ("b3.md", "## Log %s\n\n<div>\nx\n---\nEDIT\n" % date, "Log " + date),
             ("b4.md", "## Log %s\n\nNext\npart\n---\n\nEDIT\n" % date, None),
+            ("b5.md", "15.03.2026 Log\n===\n\n### Sub\n\nEDIT\n", "15.03.2026 Log"),
+            ("b6.md", "  Log %s\n===\n\n### Sub\n\nEDIT\n" % date, "Log " + date),
+            ("b7.md", "**Log %s**\n===\n\n### Sub\n\nEDIT\n" % date, "**Log %s**" % date),
+            ("b8.md", "---\ntext: |\n  ```\n---\n## Log %s\n\nEDIT\n\n```\nx\n```\n" % date, "Log " + date),
+            ("b9.md", "## Log %s\n\n```\nEDIT\n```\n" % date, "Log " + date),
             ("c.md", "# T\n\n```\n# %s\n```\n\nEDIT\n" % date, None),
             ("d.md", "# T\n\n~~~~\n```\n%s\n~~~\n~~~~\n\nEDIT\n" % date, None),
             ("e.md", "# T\n\n```\nnever closed %s\n\nEDIT\n" % date, "T"),
@@ -269,6 +282,7 @@ class DatedSectionTests(ApplyCase):
             ("l.rst", "T\n=\n\nEDIT\n\nLog\n---\n\n%s\n" % date, None),
             ("m.adoc", "= T\n\n== Log %s\n\n=== Sub\n\nEDIT\n" % date, "Log " + date),
             ("n.adoc", "= T\n\n----\n%s\n----\n\nEDIT\n" % date, None),
+            ("n2.adoc", "= T\n\n```foo``` x\n\n== Log %s\n\nEDIT\n\n```\nx\n```\n" % date, "Log " + date),
             ("o.md", "# T\n\nEDIT, Oct 31st, 2026\n", "T"),
             ("p.md", "# T\n\nEDIT, 31\nOctober 2026\n", "T"),
             ("q.md", "# T\n\nEDIT, version 2026-99-31 of 12026-10-31\n", None),
@@ -431,7 +445,23 @@ class DamagedRunTests(ApplyCase):
                 self.assertIn(self.run_dir, self.err)
                 self.assertEqual(self.read(GUIDE), before)
 
+    def test_a_run_that_names_other_files_is_refused(self):
+        for name in (".git/hooks/post-commit", ".claude/rules.md", "src/app.py"):
+            with self.subTest(name):
+                self.write(name, "old\n")
+                state = json.loads(self.read("run.json", self.run_dir))
+                state["living"] = {name: {"sha": hashlib.sha256(b"old\n").hexdigest(), "dated": 0}}
+                self.write("run.json", json.dumps(state), self.run_dir)
+                self.write("old/" + name, "old\n", self.run_dir)
+                self.write("new/" + name, "new\n", self.run_dir)
+                self.apply(code=2)
+                self.assertEqual(self.read(name), b"old\n")
+
     def test_a_linked_run_is_refused(self):
+        os.rename(self.run_dir + "/run.json", self.tmp + "/run.json")
+        os.symlink(self.tmp + "/run.json", self.run_dir + "/run.json")
+        self.apply(code=2)
+        os.replace(self.tmp + "/run.json", self.run_dir + "/run.json")
         self.correct()
         link = os.path.dirname(self.run_dir) + "/link"
         os.symlink(self.run_dir, link)

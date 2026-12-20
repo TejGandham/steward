@@ -51,9 +51,9 @@ Licences, files over 1 MB, and files that are not plain text are left out and li
 
 Such a key holds one of these words: `status`, `date`, `dated`, `created`, `written`, `published`, `recorded`, `reported`, `found`, `observed`, `measured`, `tested`, `proposed`, `decided`, `decision`, `approved`, `accepted`, `adopted`, `superseded`. Keys that say when a living doc was last touched do not count: `updated`, `last_updated`, `last_reviewed`, `last_verified` and `lastmod`.
 
-**A section in a living doc is a record** when its heading or text carries a date. It stays byte for byte, and a dated heading covers its subsections too. Dates in fenced code do not count, nor do the keys above in front matter. A `.txt` file, or a doc without headings, is one section.
+**A section in a living doc is a record** when its heading or text carries a date. It stays byte for byte, and a dated heading covers its subsections too. Dates in fenced code do not count, nor does a line with one of the update keys above, in front matter or in the first 20 lines. A `.txt` file, or a doc without headings, is one section.
 
-A date is `2026-10-31`, `10/31/2026`, `31.10.2026`, `31 October 2026` or `October 31, 2026`, also with `-`, `/` or `.` between the numbers and with a short month name. A date without a day or a year does not count. In a section's text, a date that is part of a path or file name does not count, so a link to `plans/2026-10-31-search.md` locks nothing.
+A date is `2026-10-31`, `10/31/2026`, `31.10.2026`, `31 October 2026` or `October 31, 2026`, also with `-`, `/` or `.` between the numbers and with a short month name. A date without a day or a year does not count, nor does a version such as `2026.1.5`. In a section's text, a date that is part of a path or file name does not count, so a link to `plans/2026-10-31-search.md` locks nothing.
 
 You can ask for a record to be brought up to date. The agent then adds a section with today's date at the end, and keeps the old text.
 
@@ -69,7 +69,7 @@ The rules hold back too much rather than too little. Look at what the first repo
 }
 ```
 
-- **`living`**: none of the rules above count for these files, the one for dated sections included.
+- **`living`**: none of the rules above count for these files, the ones for dated sections and licences included.
 - **`records`**: these files are records.
 - **`skip`**: these files are not docs. The script does not watch them either.
 
