@@ -98,8 +98,8 @@ class ReleaseScriptTests(unittest.TestCase):
         self.assert_fails("steward--v0.15.0", "not a plugin of this repo")
 
     def test_plugin_that_the_tagged_commit_does_not_have(self):
-        git(self.repo, "tag", "development-dojo--v1.0.0", self.tag_commit)
-        self.assert_fails("development-dojo--v1.0.0", "not a plugin of this repo")
+        git(self.repo, "tag", "development-dojo--v0.0.1", self.tag_commit)
+        self.assert_fails("development-dojo--v0.0.1", "not a plugin of this repo")
 
     def test_version_not_semver(self):
         git(self.repo, "tag", "steward-prose-gate--v0.15", self.tag_commit)

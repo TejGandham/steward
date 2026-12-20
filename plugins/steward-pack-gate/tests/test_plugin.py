@@ -31,7 +31,7 @@ class ManifestTests(unittest.TestCase):
         for name in MANIFESTS:
             with self.subTest(name):
                 data = load(name)
-                self.assertEqual((data["name"], data["version"]), (NAME, "1.0.0"))
+                self.assertEqual((data["name"], data["version"]), (NAME, "1.0.1"))
                 self.assertEqual(data["author"], {"name": "Engen Inc.", "url": "https://engen.tech"})
                 self.assertEqual(data["license"], "UNLICENSED")
                 self.assertNotIn("dependencies", data)
