@@ -17,7 +17,7 @@
   },
   "type": "module",
   "scripts": {
-    "test": "python3 -m unittest discover -s tests && python3 -m unittest discover -s plugins/steward-delegation/tests && python3 -m unittest discover -s plugins/steward-prose-gate/tests && python3 -m unittest discover -s plugins/steward-orchestration/tests && node --test 'plugins/*/tests/pi/*.test.mjs'"
+    "test": "python3 -m unittest discover -s tests && for t in plugins/*/tests; do python3 -m unittest discover -s \"$t\" || exit 1; done && node --test 'plugins/*/tests/pi/*.test.mjs'"
   },
   "pi": {
     "extensions": [
@@ -25,7 +25,8 @@
       "./plugins/steward-prose-gate/pi/extensions/steward-prose-gate/index.ts"
     ],
     "skills": [
-      "./plugins/steward-delegation/pi/skills"
+      "./plugins/steward-delegation/pi/skills",
+      "./plugins/development-dojo/skills"
     ],
     "subagents": {
       "agents": [

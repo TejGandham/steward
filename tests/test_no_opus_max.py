@@ -15,8 +15,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 READMES = (REPO_ROOT / "README.md",) + tuple(
-    REPO_ROOT / "plugins" / name / "README.md"
-    for name in ("steward-delegation", "steward-prose-gate", "steward-orchestration"))
+    sorted((REPO_ROOT / "plugins").glob("*/README.md")))
 PLAN_DOC = REPO_ROOT / "docs" / "roadmap" / "pi-model-plan.md"
 ONBOARDING = REPO_ROOT / "plugins" / "steward-orchestration" / "skills" / "orchestrating" / "onboarding-template.md"
 PROFILE_DOCS = READMES + (ONBOARDING,)

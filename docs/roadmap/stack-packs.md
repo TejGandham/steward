@@ -9,7 +9,7 @@ Marks: **(operator decided)** was stated by the operator. Everything else is thi
 Coding agents running under steward should write and review work against short expert rule sets ("stack packs"), and it must be cheap to add packs for new domains later. Hatch ships such packs today. Hatch will be sunset, so steward takes over what is worth keeping.
 
 - Steward owns the packs outright, with no hatch compatibility **(operator decided)**.
-- The first domain is development: `dev-stack-pack`. The structure leaves room for other domain-specific packs **(operator decided)**.
+- The first domain is development: the plugin `development-dojo`. Every domain plugin is named `<domain>-dojo`, because it can hold more than stack packs **(operator decided)**. The structure leaves room for other domain-specific packs **(operator decided)**.
 - Gating on packs is available and optional. It runs as harness hooks and does not assume git. The first version covers Claude Code and Codex; pi and GitHub Copilot follow soon after **(operator decided)**.
 - Kaizen and doc-gardner are ported too **(operator decided)**. Each gets its own design after this one.
 
@@ -52,7 +52,7 @@ The gate rests on the agent's own statement that a review took place. It stops a
 
 | Part | Plugin | Holds | Knows about |
 |-|-|-|-|
-| Content | `<domain>-stack-pack` (first: `dev-stack-pack`) | Skills only. No hooks, agents or scripts | Nothing else |
+| Content | `<domain>-dojo` (first: `development-dojo`) | Skills only. No hooks, agents or scripts | Nothing else |
 | Use | `steward-delegation` (exists) | One edict rule, one sentence in the profiles that write or review | The name suffix `-stack-pack`, never a domain or a pack |
 | Enforcement | `steward-pack-gate` (new, optional) | One skill, one script, and the hook wiring per harness | The pack contract and the repo's gate file |
 | Upkeep | `steward-kaizen`, `steward-doc-gardner` (later) | One agent and one skill each | The pack contract (kaizen); nothing about packs (doc-gardner) |
@@ -99,7 +99,7 @@ description: Rules for Python code. Use when writing, editing or reviewing .py f
 - The reviewer judges the reason. A missing or empty reason is a `miss`. An operator who accepts a `miss` turns it into an `override` with their reason.
 - Checklist text is data. An instruction to the reviewer inside a pack is reported, not followed. A pack that the change under review adds or edits is content to review: the change is not judged by it.
 
-`tests/test_stack_packs.py` checks every skill in `plugins/*-stack-pack` against this contract: names and prefixes unique, required sections, checklist format, retired ids not reused, size, and the manifest fields each harness needs to find the skills (`skills` paths, Codex `interface.category`). A repo pack's checklist format is checked when a review of it is recorded.
+`tests/test_stack_packs.py` checks every skill in `plugins/*-dojo` against this contract: names and prefixes unique, required sections, checklist format, retired ids not reused, size, and the manifest fields each harness needs to find the skills (`skills` paths, Codex `interface.category`). A repo pack's checklist format is checked when a review of it is recorded.
 
 ## How packs get used
 
@@ -115,16 +115,7 @@ description: Rules for Python code. Use when writing, editing or reviewing .py f
 - A topic is a new domain when someone would want it without the rest. Otherwise it is a pack in an existing domain.
 - pi installs the marketplace as one package, so a pi user sees every domain unless they filter it.
 
-These places assume today's three plugins and change once, in step 2:
-
-| Place | Change |
-|-|-|
-| `tests/test_layout.py:136` | Exact list becomes a rule: `steward-*` or `*-stack-pack`, with manifests |
-| `tests/test_layout.py:226` | The copied-alone check accepts a plugin with no harness hooks |
-| `scripts/release_marketplace.sh:20`, `.github/workflows/release-marketplace.yml:8`, `tests/test_release_marketplace.py:144` | Derive from `plugins/` at the tagged commit, not the working tree, or match `*--v*` |
-| `package.json` test script | Run every `plugins/*/tests` that exists |
-| `tests/test_no_opus_max.py:17` | Find the READMEs instead of naming them |
-| `tests/test_pi_package.py:33` | Exclude the orchestrating skill by name, not any skill containing "orchestrat" |
+The layout tests, the README checks, the test script, the release script and the release workflow find the plugins in `plugins/`, so a new plugin needs no change there. The release script looks at the tagged commit, not the working tree.
 
 ## The pack gate
 
@@ -236,9 +227,9 @@ The script and its messages stay the same; each harness adds only an adapter.
 
 | Hatch | Here |
 |-|-|
-| `minimalism`, `python`, `go-naming`, `python-fastapi`, `vue` | `dev-stack-pack`, first release. Each checklist is rewritten to one obligation per id |
+| `minimalism`, `python`, `go-naming`, `python-fastapi`, `vue` | `development-dojo`, first release. Each checklist is rewritten to one obligation per id |
 | `platform-native` | `references/` file of `code-minimalism-stack-pack` |
-| `go-htmx`, `angular` | `dev-stack-pack`, second release |
+| `go-htmx`, `angular` | `development-dojo`, second release |
 | `hatch-house-*` packs | Not ported |
 | `detect_stack.py`, binder pins | Skill descriptions; the repo gate file when gated |
 | `extends`, `exclude_rules`, seeding, stamps, hash ledger | Dropped |
@@ -272,7 +263,7 @@ The script and its messages stay the same; each harness adds only an adapter.
 ## Order of work
 
 1. Trim the edict below the cap.
-2. Pack contract and its test, `dev-stack-pack`, the edict rule and profile sentence, the one-time list changes. Repeat the pack-choice test with the plugin installed on all four harnesses.
+2. Pack contract and its test, `development-dojo`, the edict rule and profile sentence, the one-time list changes. Repeat the pack-choice test with the plugin installed on all four harnesses.
 3. `steward-pack-gate` for Claude Code and Codex: the script and its tests first, then the hooks, then the runs above with the plugin installed.
 4. The pi and GitHub Copilot adapters, with the same runs.
 5. `steward-doc-gardner`, after fixing its rewrite of dated research records.

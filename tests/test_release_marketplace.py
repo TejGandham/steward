@@ -97,6 +97,10 @@ class ReleaseScriptTests(unittest.TestCase):
         git(self.repo, "tag", "steward--v0.15.0", self.tag_commit)
         self.assert_fails("steward--v0.15.0", "not a plugin of this repo")
 
+    def test_plugin_that_the_tagged_commit_does_not_have(self):
+        git(self.repo, "tag", "development-dojo--v1.0.0", self.tag_commit)
+        self.assert_fails("development-dojo--v1.0.0", "not a plugin of this repo")
+
     def test_version_not_semver(self):
         git(self.repo, "tag", "steward-prose-gate--v0.15", self.tag_commit)
         self.assert_fails("steward-prose-gate--v0.15", "MAJOR.MINOR.PATCH")
@@ -141,8 +145,7 @@ class WorkflowTests(unittest.TestCase):
     def test_only_a_release_tag_push_starts_it(self):
         trigger = self.text.split("\non:", 1)[1].split("\npermissions:", 1)[0]
         self.assertEqual(re.sub(r"\s+", " ", trigger).strip(),
-                         'push: tags: ["steward-delegation--v*", "steward-prose-gate--v*",'
-                         ' "steward-orchestration--v*"]')
+                         'push: tags: ["*--v*"]')
         for word in ("workflow_dispatch", "schedule", "branches", "pull_request"):
             self.assertNotIn(word, self.text)
 
