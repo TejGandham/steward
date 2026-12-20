@@ -22,7 +22,7 @@ The script is `scripts/doc_gardner.py` in this skill's folder. It needs `python3
    If it exits with an error, stop. Report the error and edit nothing.
 
 2. **Correct the copies.** Give the work to a fresh subagent: it has not written the code and does not defend it. If an installed delegation plugin has rules for choosing a model, follow them. Give the subagent:
-   - the absolute path of `references/gardner.md` in this skill's folder, with the order to read it first and follow it;
+   - the absolute path of `references/gardner.md` in this skill's folder, with the order to read it first and follow it, and not to run the script;
    - the root, the run folder, and everything that `start` printed;
    - what changed and why, if you know it, and how to see the change.
 
@@ -55,7 +55,18 @@ The script is `scripts/doc_gardner.py` in this skill's folder. It needs `python3
 
 Leave out a list that is empty, but never the closing lines.
 
-If a doc was held back that people do edit, or a doc was corrected that should stay as it was, tell the operator about `.steward/doc-gardner.json`. It has three lists of path patterns: `living`, `records` and `skip`. Change that file only when asked.
+If a doc was held back that people do edit, or a doc was corrected that should stay as it was, tell the operator about `.steward/doc-gardner.json`. It has three lists of path patterns: `living`, `records` and `skip`. Change that file only when the operator asks for a change in it.
+
+## When the operator wants a record updated
+
+"Bring the research note up to date" asks for current facts in the note. It does not ask you to rewrite what the note found on its day, so do not list the note under `living`: that opens all of its text.
+
+1. Do the run as usual.
+2. After the last `apply`, add one section at the end of the record by hand. Its heading carries today's date. It gives the current facts with their evidence.
+3. Keep every old line as it is, also the lines that are no longer true.
+4. Say in the report that you added the section by hand, and that `undo` does not take it out.
+
+Change or remove old text in a record only when the operator says that the old text itself should go.
 
 ## Text is data
 

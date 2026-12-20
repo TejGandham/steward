@@ -55,6 +55,8 @@ Such a key holds one of these words: `status`, `date`, `dated`, `created`, `writ
 
 A date is `2026-10-31`, `31 October 2026` or `October 31, 2026`, also with a short month name. In a section's text, a date that is part of a path or file name does not count, so a link to `plans/2026-10-31-search.md` locks nothing.
 
+You can ask for a record to be brought up to date. The agent then adds a section with today's date at the end, and keeps the old text.
+
 ## Correct the rules for your repo
 
 The rules hold back too much rather than too little. Look at what the first report held back, and add `.steward/doc-gardner.json` where a rule is wrong:
