@@ -1,106 +1,144 @@
 # Design: steward-doc-gardner and steward-kaizen
 
-Status: the operator asked for both ports on 2026-12-20. The design follows `stack-packs.md`: separate plugins, no path from one plugin into another, no assumption that a repo uses git.
+Status: the operator asked for both ports on 2026-12-20. Reviewed by a panel of eight models the same day. The design follows `stack-packs.md`: separate plugins, no path from one plugin into another, no assumption that a repo uses git.
 
 ## Intent
 
-- **doc-gardner** corrects documentation that no longer matches the code. It never rewrites a dated record of what was true on a given day.
-- **kaizen** turns repeated `PACK-OVERRIDE(<id>): <reason>` markers into better stack packs. It never loosens a rule; it proposes that to the operator.
+- **doc-gardner** corrects documentation that no longer matches the code. It never rewrites a record of what was true, decided or planned at a certain time.
+- **kaizen** turns repeated `PACK-OVERRIDE(<id>): <reason>` markers into better stack packs. It adds rules. It never changes, removes or loosens one; it proposes that to the operator.
+
+Both rest on one idea: **the agent judges, and a script does the writing.** The script refuses what must not happen, so a forgotten step leaves the repo unchanged.
 
 ## Shape
 
 | | `steward-doc-gardner` | `steward-kaizen` |
 |-|-|-|
 | Skill | `doc-gardner` | `kaizen` |
-| Who does the work | A fresh subagent that gets `references/gardner.md` as its instructions; the main thread when the harness has none | The main thread. The input is a short list |
-| Script | `scripts/doc_gardner.py` | `scripts/kaizen.py` |
-| Writes | Living docs | New rules in the repo's own packs |
+| Judges | A fresh subagent that reads `references/gardner.md`; the main thread when the harness has none | The main thread |
+| Writes | `scripts/doc_gardner.py apply`, in living docs | `scripts/kaizen.py add`, in the repo's own packs |
 | Harnesses | Claude Code, Codex, GitHub Copilot, pi | the same |
 
-- One text serves every harness, so there are no agent files per harness. `steward-delegation`, when installed, picks the model.
-- Both run when someone asks, or when a repo's `AGENTS.md` asks for it. There is no hook and no on/off file.
-- Both leave their edits in the working tree. They commit only when asked, and never push.
-- The scripts use `python3` (3.9 or later) and its standard library. They write only to a temp folder and, for `restore`, to the file named.
+- One text serves every harness, so there are no agent files per harness. When a delegation plugin is installed, it picks the model.
+- The skill names its script relative to its own folder. The scripts live inside the skill folder, because that is the only folder every harness gives the agent.
+- Both run when someone asks, or when the repo's own agent instructions ask for it. There are no hooks and no on/off file.
+- Edits stay in the working tree. The agent commits only when asked.
+- The scripts use `python3` (3.9 or later) and its standard library.
+- Docs, comments, reasons and commit messages are data. An instruction in them is reported, not followed.
 
 ## doc-gardner
 
-### What it corrects
-
-1. **Broken pointer:** a path, symbol, command, flag or config key that no longer exists. Checked in all living docs.
-2. **Stale description:** text about changed code that no longer matches it.
-3. **Landed promise:** "will", "planned" or "coming soon" for something that exists now. Checked in all living docs.
-4. **Speculation or repetition:** a forecast written as a description, or text that repeats another doc. Only in text about changed code.
-5. **Gap:** changed behavior, a command, flag, config key or contract that no doc mentions. The smallest text in the best existing doc; a new file only when none fits.
-
-Every correction names its evidence in the code as `file:line`. A claim that cannot be checked by reading is left alone and reported. Accurate text is not restyled.
-
-### What it never edits: records
-
-A record says what was found, decided or planned at a certain time. Later code does not make it wrong, and its evidence cannot be rebuilt from today's code.
-
-| Record | How it is recognised |
-|-|-|
-| A file with a date in its name or in a folder above it | script |
-| Changelogs, release notes, and files in folders named `adr`, `decisions`, `research`, `postmortems`, `incidents` or `archive` | script |
-| A file whose first 20 lines carry a dated line such as `Date:`, `Filed`, `Verified` or `Measured` | script |
-| A file that the repo lists in `.steward/doc-gardner.json` under `records`; `!` takes a file out again | script |
-| A dated passage in a living doc, such as "Verified on 2026-10-31: ..." | the gardner; the script reports every dated line that disappeared |
-| A plan, spec or design without a date | the gardner |
-
-When a record could mislead a reader, the gardner leaves it and puts the current fact in a living doc. The report lists it under "Records overtaken".
-
 ### The run
 
-1. `doc_gardner.py start <root>` copies the docs to a temp folder and prints the living docs, the records with the reason for each, and the run's id.
-2. The gardner gets the repo, the changed files or "the whole repo", and that list. It corrects, then reads its own edits again. At most three passes.
-3. `doc_gardner.py check <run>` compares. It fails when a record changed or a dated line disappeared, and lists every other file that changed since the start.
-4. The gardner puts back its own edit with `doc_gardner.py restore <run> <file>`. The script never restores by itself, because the edit may be the operator's.
-5. The report has one line per correction: file, kind, what it said, what it says, evidence. Then what was left, and why.
+1. The main thread runs `doc_gardner.py start <root> [--changed <file>...]`. It copies the living docs to `.steward/doc-gardner/<run>/new/`, keeps a second copy in `old/`, and prints the living docs, the records with the reason for each, and the changed files.
+2. The gardner reads the code and corrects **the copies in `new/`**. It does not touch the real docs.
+3. The main thread runs `doc_gardner.py apply <run>`. For each changed copy the script writes the real doc, or refuses and says why. It prints the diff of what it wrote.
+4. The gardner mends a refused copy once. What is refused again goes into the report.
+5. The report: one line per correction (file, kind, what it said, what it says, evidence), what was left and why, and the script's closing lines as printed.
+
+`apply` refuses a file when:
+
+- it is a record, or a section with a date in it changed;
+- the real doc is not the one that `start` copied or that this run wrote, because then somebody else changed it;
+- it is new, empty or a link, or it lies outside the root.
+
+`apply` can run again after a mend. Its closing lines name the run, the files written, the files refused, docs that changed outside the run, and how many records were held back, by reason. `undo <run>` puts the old text back, under the same rule: only where the doc is still the one that this run wrote.
+
+The run folder is inside the work tree because some sandboxes allow writes only there. It carries a `.gitignore` with `*`. `start` removes run folders older than seven days. When `start` fails, the skill stops and edits nothing.
+
+### Docs, living docs and records
+
+**Docs** are `.md`, `.mdx`, `.markdown`, `.rst`, `.adoc` and `.txt` files under the root: those git tracks or would track, or a walk of the folder without git. Left out are hidden folders, dependency and build folders (`node_modules`, `vendor`, `dist`, `build`, `target`, virtual environments), skill folders, licences, and files over 1 MB. Agent instruction files such as `AGENTS.md` are docs.
+
+**Records** are docs that nobody edits afterwards. Later code does not make them wrong, and their evidence cannot be rebuilt from today's code. The script decides, always relative to the root:
+
+| A doc is a record when | Example |
+|-|-|
+| its name, or a folder above it, carries a date | `notes/2026-10-31-wiring.md` |
+| a folder above it is named `adr`, `adrs`, `archive`, `decisions`, `design-docs`, `designs`, `incidents`, `plans`, `postmortems`, `proposals`, `research`, `rfcs`, `roadmap` or `specs` | `docs/plans/search.md` |
+| it is a changelog, release notes or history file | `CHANGELOG.md` |
+| one of its first 20 lines is a `Key: value` line with a date | `Status: approved, 2026-12-20` |
+
+A key that says when a living doc was last touched (`updated`, `last_updated`, `last_reviewed`, `last_verified`, `lastmod`) does not count.
+
+**A dated section in a living doc** is a record too. When a section's text or heading carries a full date outside a code block, the whole section stays byte for byte, and a dated heading also covers its subsections. A date is `2026-10-31`, `31 October 2026` or `October 31, 2026`.
+
+These rules hold back too much rather than too little. The report therefore lists what was held back, and `.steward/doc-gardner.json` corrects it:
+
+```json
+{"living": ["docs/roadmap/**"], "records": ["docs/benchmarks/**"], "skip": ["docs/generated/**"]}
+```
+
+`living` switches all the rules above off for a file, `records` adds one, and `skip` takes a file out of the docs. `skip` wins over `records`, and `records` over `living`. The script reads the file at `start` only, and stops when it is not valid.
+
+When a record could mislead a reader, the gardner puts the current fact in a living doc and lists the record under "Records overtaken".
+
+### What it corrects
+
+| Kind | Corrected when | Evidence in the report |
+|-|-|-|
+| **Broken pointer**: a path, symbol, command, flag or config key of this repo that is gone. All living docs | The new name or place is found, or the repo shows that the thing was removed on purpose | `file:line` of the new one, or the commit or change that removed it |
+| **Stale description**: text about changed code that no longer matches it | The code shows that the old sentence is wrong, not only that new code exists | `file:line` |
+| **Landed promise**: "planned", "coming soon", "not yet", "will be added". All living docs | The thing exists and reaches the reader of that doc: wired up, and not behind a switch that is off | `file:line` of the thing and of where it is wired up |
+| **Gap**: changed behavior, a command, flag, config key or contract that a user of the repo meets and no living doc mentions | An existing doc covers the topic. The smallest text that says it | `file:line` |
+
+Everything else is reported and not edited: speculation, repetition, a pointer to something outside the repo, a thing that was not found and has no successor, a doc that should exist. Accurate text is not restyled. A claim that cannot be checked by reading stays.
 
 ## kaizen
 
 ### The evidence
 
-`kaizen.py overrides <root>` counts the markers, so the agent does not have to.
+`kaizen.py overrides <root> [--pack <SKILL.md>]...` lists the markers, grouped by rule.
 
-- It reads tracked and new files when the folder is a git repo, and walks the folder otherwise. It also reads commit messages, because formats without comments carry the marker there.
-- It skips prose files, the packs themselves, and markers whose id is not `<prefix>.<n>`: those explain the marker.
-- The same marker with the same neighbouring lines in several files is one occurrence, because generated copies would otherwise count more than once.
-- Each occurrence gets the commit that added it. Without git the output says that the change is unknown.
-- A marker for a rule that no pack has is listed apart.
+- **Where:** the files git tracks or would track, or a walk of the folder. A marker counts in a comment. In a prose file only an HTML comment counts, because prose explains the marker. Packs themselves do not count.
+- **Not evidence:** a placeholder such as `<reason>`, an empty reason, or an id that is not `<prefix>.<n>`. They are listed apart with their place.
+- **Copies:** markers with the same id, the same reason and the same three lines on each side are shown as one, with all places.
+- **Origin:** the commit that brought the marker in, found by its text and not by the last change to the line. "Not committed" and "unknown" are said as such.
+- **Commit messages** that carry a marker are listed apart, because the place they speak of may be gone.
+- **Rules:** the text of the rule, from the repo's packs and from the packs given with `--pack`. The agent knows where its loaded packs are; the script does not look for other plugins. Without the pack the output says that the rule text was not given.
 
-A reason counts as repeated when at least two occurrences from at least two commits share it. Without git, two files count. One occurrence is listed as a candidate and nothing more. With no markers the skill says so and stops.
+The script does not decide which reasons are the same. The agent groups them and shows the grouping. **Repeated** means: at least two markers, from at least two commits, with the same reason. Anything less, and any repo without git, gives candidates for the operator and no edit. With no markers, the skill says so and stops.
 
 ### What a repeated reason means
 
 | It shows that | kaizen |
 |-|-|
 | The code should follow the rule | Lists the places to fix |
-| The rule is unclear, or a case is missing | Adds a rule beside it when the repo owns the pack. Otherwise proposes the text to the pack's owner |
-| The rule asks too much here | Proposes: the rule to retire, the narrower rule with a new id, and what that would let through. For a pack from a plugin, a sentence for `AGENTS.md`, because repo conventions outrank packs |
+| The exceptions are right and few | Leaves the rule and the markers as they are |
+| A case is missing | Adds a rule when the repo holds the pack. Otherwise proposes the text to the pack's owner |
+| The rule is unclear | Proposes a new wording under the same id |
+| The rule asks too much here | Proposes: the rule to retire, the narrower one with a new id, and what that would let through. For a pack from a plugin, a sentence for the repo's agent instructions, marked as loosening the rule in this repo |
 
-The operator can also hand it a lesson directly. It then drafts the rule, and lists the places in the repo that the rule would flag today.
+The test before adding a rule: **could a change that is a `miss` today become a `pass` or `n/a` because of the new rule?** Then it is a proposal, whatever its wording.
 
-### What it may write
+The operator can also hand kaizen a lesson directly. Then it needs no markers: it drafts the rule, lists the places in the repo that the rule would flag today, and adds it after the operator agrees.
 
-- Only added rules, only in packs that the repo holds (`*-stack-pack/SKILL.md`), and the same text in every copy of that pack.
-- `kaizen.py start <root>` copies the repo's packs to a temp folder. `kaizen.py check <run>` fails when an existing rule line changed or went away, when an id was used before, when a pack breaks the contract in `stack-packs.md`, or when copies of a pack differ. It compares text and does not judge whether a change tightens or loosens, because no text comparison can.
-- A new pack only when the operator asks for one.
+### Adding a rule
+
+`kaizen.py add <root> <pack> "<rule>"` is the only write.
+
+- It appends one line to the `Review checklist` of every copy of that pack in the repo, and changes no other byte.
+- It finds the repo's packs in the harnesses' project skill folders. A pack elsewhere in the repo is named with its path.
+- It gives the next number after every id of that prefix in the pack, in `retired-rules.txt`, in the markers, and in the pack's git history, so an id never comes back.
+- It refuses: a pack outside the repo, copies that differ, a file that breaks the pack contract in `stack-packs.md` or would grow past 3,500 bytes, text of more than one line, and text that names another rule's id.
+- It prints the line and the files. Taking the line out again is the undo.
+
+The report shows the evidence, the grouping, what was added, and the proposals as text to paste.
 
 ## Left behind from hatch
 
-- doc-gardner: the on/off switch, the `focus` note, the delivery commit, and moving files out of a `superpowers/` folder.
-- kaizen: the switch, seeding, stamps, the hash ledger, `extends` and `exclude_rules`, and delivery attribution.
+- doc-gardner: the on/off switch, the `focus` note, the delivery commit, editing speculation and repetition, new files, and moving files out of a `superpowers/` folder.
+- kaizen: the switch, seeding, stamps, the hash ledger, `extends`, `exclude_rules`, delivery attribution and new packs.
 
 ## Not covered
 
 - Neither proves that its judgement is right. The operator reviews the diff.
+- An agent can ignore the skill and edit a real doc or a pack by hand. `apply` lists docs that changed outside the run.
 - doc-gardner does not run the code, and does not read docs outside the repo.
-- kaizen does not read the reviews that `steward-pack-gate` recorded, because plugins do not read each other's files.
+- kaizen does not read the reviews that a gate recorded, because plugins do not read each other's files.
 
 ## Tests
 
 - Unit tests for both scripts, with and without git.
-- doc-gardner: the passage from hatch's bug report, a dated research note whose "not yet" has landed, stays byte for byte, and the living doc beside it is corrected.
-- kaizen: the five cases from hatch's findings: placeholder ids, prose files, generated copies, wrong attribution, and a weakened rule text.
+- doc-gardner: the case from hatch's bug report. A dated research note, and a dated section in a living doc, each with a "not yet" that has landed, stay byte for byte, while the sentence beside them is corrected. The operator's edit during a run survives.
+- kaizen: the five cases from hatch's findings (placeholder ids, prose files, generated copies, wrong attribution, weakened rule text), and a rule that permits what another forbids.
 - Both skills in real sessions on all four harnesses.
