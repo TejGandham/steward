@@ -30,7 +30,8 @@ class CheckTests(KaizenTestCase):
         self.add()
         for name in (CLAUDE, AGENTS):
             self.write(name, SKILL)
-        self.check()
+        self.assertNotIn(RULE, self.check())
+        self.assertIn("- none\n", self.out)
 
     def test_parts_that_a_hand_changed(self):
         for old, new, message in (
@@ -122,9 +123,11 @@ class DamagedRunTests(KaizenTestCase):
             f.write(SKILL)
         with open(self.state, encoding="utf-8") as f:
             text = f.read()
-        with open(self.state, "w", encoding="utf-8") as f:
-            f.write(text.replace(f'"{CLAUDE}"', f'"{outside}"'))
-        self.assert_unusable()
+        for name in (outside, "../SKILL.md"):
+            with self.subTest(name=name):
+                with open(self.state, "w", encoding="utf-8") as f:
+                    f.write(text.replace(f'"{CLAUDE}"', f'"{name}"'))
+                self.assert_unusable()
 
     def test_damaged_copy_of_a_pack(self):
         copy = next(name for name in os.listdir(self.run_folder) if len(name) == 64)

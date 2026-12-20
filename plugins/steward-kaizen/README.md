@@ -11,7 +11,7 @@ When several places give the same reason, kaizen finds out what that means: the 
 
 It adds a missing rule to the repo's own pack. It never changes, removes or loosens a rule; you get that as a proposal.
 
-It works on Claude Code, GitHub Copilot, Codex and pi, with or without git. There are no hooks, and nothing runs unless you ask.
+It works on Claude Code, GitHub Copilot, Codex and pi, with or without git. It does not run on Windows. There are no hooks, and nothing runs unless you ask.
 
 ## Install
 
@@ -50,14 +50,14 @@ A pack from a plugin is never changed. You get the text to send to its owner, or
 
 ## The two safeguards
 
-- **`add`** is the only command that writes to a pack. It appends one line to the checklist and gives it an id that was never used before, as far as the repo's files and git history show. It refuses, among others, a pack outside the repo, copies that differ, a pack of 3,500 bytes or more, and text that contains something like a rule id, such as `bill.2`. That includes `python3.9`; write "Python 3.9".
+- **`add`** is the only command that writes to a pack. It appends one line to the checklist and gives it an id that was never used before in any pack, as far as the repo's files and git history show. It refuses, among others, a pack outside the repo, copies that differ, a pack of 3,500 bytes or more, and text that contains something like a rule id, such as `bill.2`. That includes `python3.9`; write "Python 3.9".
 - **`check`** ends each run. It fails and names the pack and the rule when anything else in the repo's packs changed since the start: another wording, a removed rule, a narrower `Applies when`.
 
 ## Limits
 
 - The script does not judge whether a rule is good or whether it loosens another one. The agent does, and you review the diff.
 - An agent can ignore the skill and edit a pack by hand. `check` notices that when it runs; nothing forces an agent to run it.
-- Binary files and files over 1 MB are not read. The output says how many were skipped.
+- Binary files and files over 1 MB are not read. The output says how many were skipped. A marker in a line over 5,000 characters is listed apart.
 - The script recognises comments by their signs, not by parsing the language. A marker in a multi-line string can count as a comment.
 - In a shallow clone the origin of a marker is unknown, and an id that only the missing history knows could come back. `add` warns about that.
 - The origin is looked up for at most 200 markers in one run.

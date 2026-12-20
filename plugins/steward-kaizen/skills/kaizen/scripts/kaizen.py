@@ -9,6 +9,7 @@ Exit codes: 0 fine, 1 refused or a difference found, 2 wrong use or unusable run
 """
 
 import argparse
+import bisect
 import hashlib
 import json
 import os
@@ -29,11 +30,13 @@ BUILD_FOLDERS = {"node_modules", "vendor", "dist", "build", "target", "venv", "_
 PROSE = (".md", ".mdx", ".markdown", ".rst", ".adoc", ".txt")
 RUNS = os.path.join(".steward", "kaizen")
 MAX_FILE = 1_000_000
+MAX_LINE = 5000
 MAX_PACK = 3500
 MAX_ORIGINS = 200
 RUN_DAYS = 7
 
 RULE_ID = r"[a-z][a-z0-9]*\.[1-9][0-9]{0,5}"
+ANY_ID = re.compile(rf"(?<![\w.]){RULE_ID}(?!\w)")
 RULE_LINE = re.compile(rf"- \[ \] ({RULE_ID}) — (\S.*)")
 RULE_BYTES = re.compile(rf"(?m)^- \[ \] {RULE_ID} — [^\r\n]+".encode())
 MARKER = re.compile(r"PACK-OVERRIDE\(([^()]*)\)(:?)((?:(?!PACK-OVERRIDE\().)*)")
@@ -44,7 +47,7 @@ STRING = re.compile(r'"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|(?<!\w)[bfruBFRU]{0,2}
 QUOTE = re.compile(r"[\"`]|(?<!\w)[bfruBFRU]{0,2}'")
 COMMENT = re.compile(r"#|(?<!:)//|/\*|<!--|;|^\s*\*|(?:^|\s)(?:--|%)")
 BLOCK = re.compile(r"(?:^|(?<=[\s;{}(),]))/\*|\*/|<!--|-->", re.M)
-FENCE = re.compile(r"\s*(?:(?:[-*+>]|\d+[.)])\s+)*(`{3,}|~{3,})")
+FENCE = re.compile(r"\s*(?:(?:[-*+>]|\d+[.)])\s+)*(`{3,}(?=[^`]*$)|~{3,})")
 
 
 class Refused(Exception):
@@ -114,6 +117,7 @@ class Marker:
     path: str
     line: int
     context: Tuple[str, ...]
+    origin: "Optional[Origin]" = None
 
 
 def html_comments(lines: List[str]) -> List[str]:
@@ -133,7 +137,8 @@ def html_comments(lines: List[str]) -> List[str]:
                 fence = opener.group(1) if opener and not code else ""
                 out.append("")
                 continue
-            line = re.sub(r"(`+)(?!`).*?(?<!`)\1(?!`)", lambda m: " " * len(m.group()), line)
+            if "<!--" in line and len(line) <= MAX_LINE:
+                line = re.sub(r"(`+)(?!`).*?(?<!`)\1(?!`)", lambda m: " " * len(m.group()), line)
         kept, at = "", 0
         while at < len(line):
             end = line.find("-->" if inside else "<!--", at)
@@ -147,16 +152,19 @@ def html_comments(lines: List[str]) -> List[str]:
     return out
 
 
-def in_block(text: str, position: int) -> bool:
-    """Whether an open /* */ or <!-- --> block holds this position."""
-    opener = ""
-    for match in BLOCK.finditer(text, 0, position):
+def block_edges(text: str) -> List[int]:
+    """Where the /* */ and <!-- --> blocks open and close, in turn."""
+    edges, opener = [], ""
+    for match in BLOCK.finditer(text):
         sign = match.group()
         if not opener and sign in ("/*", "<!--"):
             opener = sign
         elif (opener, sign) in (("/*", "*/"), ("<!--", "-->")):
             opener = ""
-    return bool(opener)
+        else:
+            continue
+        edges.append(match.start())
+    return edges
 
 
 def quoted(before: str, after: str) -> bool:
@@ -177,6 +185,7 @@ def find_markers(path: str, text: str) -> Iterator[Tuple[Marker, str]]:
     lines = [line.rstrip("\r") for line in text.split("\n")]
     prose = html_comments(lines) if path.lower().endswith(PROSE) else None
     in_pack = any(part.endswith("-stack-pack") for part in path.split(os.sep)[:-1])
+    edges = block_edges(text)
     offset = 0
     for index, (line, full) in enumerate(zip(lines, text.split("\n"))):
         for match in MARKER.finditer(line):
@@ -185,13 +194,15 @@ def find_markers(path: str, text: str) -> Iterator[Tuple[Marker, str]]:
             before = line[:match.start()]
             if in_pack:
                 why = "in a stack pack"
+            elif len(line) > MAX_LINE:
+                why = f"in a line over {MAX_LINE:,} characters"
             elif prose is not None:
                 commented = prose[index][match.start():match.end(1)] == line[match.start():match.end(1)]
                 why = "" if commented else "prose, not in an HTML comment"
             elif quoted(before, line[match.end(2):]):
                 why = "in quotes"
             elif (COMMENT.search(CLOSED_COMMENT.sub("", STRING.sub("", before)))
-                  or in_block(text, offset + match.start())):
+                  or bisect.bisect(edges, offset + match.start()) % 2):
                 why = ""
             else:
                 why = "not in a comment"
@@ -240,8 +251,8 @@ def scan(root: str) -> Scan:
             found.skipped["binary"] += 1
             continue
         found.read += 1
-        if os.path.basename(name) == "retired-rules.txt":
-            found.ids.update(re.findall(rf"(?m)^{RULE_ID}\b", data.decode("utf-8", "replace")))
+        if os.path.basename(name) == "retired-rules.txt" or name.endswith("-stack-pack/SKILL.md"):
+            found.ids.update(ANY_ID.findall(data.decode("utf-8", "replace")))
         if b"PACK-OVERRIDE(" not in data:
             continue
         for marker, why in find_markers(name, data.decode("utf-8", "surrogateescape")):
@@ -292,15 +303,21 @@ def renames(root: str, commit: str) -> Dict[str, str]:
     return dict(zip(parts[2::3], parts[1::3]))
 
 
-def origin(found: Scan, text: str, path: str) -> Origin:
-    """The oldest commit that brought this marker text into this file, also under its earlier names."""
-    if not found.git:
-        return Origin(float("inf"), "", "unknown (no git)")
-    if found.shallow:
-        return Origin(float("inf"), "", "unknown (shallow clone)")
-    if not found.commits:
-        return Origin(float("inf"), "", "not committed")
-    oldest = None
+def nowhere(why: str) -> Origin:
+    return Origin(float("inf"), "", why)
+
+
+def count_in(found: Scan, revision: str, name: str, text: str) -> int:
+    return (git(found.root, "show", f"{revision}:./{name}") or "").count(text)
+
+
+def find_origins(found: Scan, text: str, path: str, wanted: int) -> List[Origin]:
+    """The commits that brought this marker text into this file, also under its earlier names.
+    The oldest comes first, and there is one for each of the wanted places."""
+    if not found.git or found.shallow or not found.commits:
+        why = "not committed" if found.git and not found.shallow else "unknown (shallow clone)"
+        return [nowhere(why if found.git else "unknown (no git)")] * wanted
+    changes: List[Tuple[Origin, str, str]] = []  # with the file's name in the commit and before it
     revision, name = "HEAD", path
     while name:
         log = git(found.root, "--literal-pathspecs", "log", "--topo-order", "--no-textconv", "--no-ext-diff",
@@ -308,23 +325,36 @@ def origin(found: Scan, text: str, path: str) -> Origin:
         parts = (log or "").rstrip("\0").split("\0")
         if len(parts) < 3:
             break
-        when, commit, subject = parts[-3:]
-        oldest = Origin(float(when), commit, f"{commit} {subject[:10]} {quote(subject[11:])}")
-        revision, name = commit + "^", renames(found.root, commit).get(name, "")
-    if oldest:
-        return oldest
-    if log is None or text in (git(found.root, "show", f"HEAD:./{path}") or ""):
-        return Origin(float("inf"), "", "unknown (git does not say)")
-    return Origin(float("inf"), "", "not committed")
+        for when, commit, subject in zip(parts[::3], parts[1::3], parts[2::3]):
+            made = Origin(float(when), commit, f"{commit} {subject[:10]} {quote(subject[11:])}")
+            changes.append((made, name, name))
+        before = renames(found.root, commit).get(name, "")
+        changes[-1] = (made, name, before or name)
+        revision, name = commit + "^", before
+    changes.reverse()
+    if wanted == 1 and changes:
+        return [changes[0][0]]
+    places: List[Origin] = []
+    for made, name, before in changes:
+        more = count_in(found, made.commit, name, text) - count_in(found, made.commit + "^", before, text)
+        places = places + [made] * more if more >= 0 else places[:more]
+    committed = count_in(found, "HEAD", path, text)
+    return places[:wanted] + [nowhere("unknown (git does not say)" if log is None or n < committed
+                                      else "not committed") for n in range(len(places), wanted)]
 
 
-def origins(found: Scan) -> Dict[Tuple[str, str], Origin]:
-    wanted = list(dict.fromkeys((m.text, m.path) for m in found.markers))
+def set_origins(found: Scan) -> None:
+    """Give every marker its origin."""
+    same: Dict[Tuple[str, str], List[Marker]] = defaultdict(list)
+    for marker in found.markers:
+        same[(marker.text, marker.path)].append(marker)
+    groups = list(same.items())
     with ThreadPoolExecutor(max_workers=4) as pool:
-        known = pool.map(lambda pair: origin(found, *pair), wanted[:MAX_ORIGINS])
-        out = dict(zip(wanted, known))
-    beyond = Origin(float("inf"), "", f"unknown (only the first {MAX_ORIGINS} are looked up)")
-    return {pair: out.get(pair, beyond) for pair in wanted}
+        known = list(pool.map(lambda group: find_origins(found, *group[0], len(group[1])), groups[:MAX_ORIGINS]))
+    beyond = nowhere(f"unknown (only the first {MAX_ORIGINS} are looked up)")
+    for number, (_, markers) in enumerate(groups):
+        for marker, made in zip(markers, known[number] if number < len(known) else [beyond] * len(markers)):
+            marker.origin = made
 
 
 # -- packs
@@ -379,7 +409,8 @@ def parse(data: bytes, name: str) -> Pack:
 
 def insert(data: bytes, line: str) -> bytes:
     """The pack with one line after its last checklist line; nothing else changes."""
-    start = re.search(rb"(?m)^## Review checklist\r?$", data).end()
+    head = re.match(rb"---\r?\n.*?\n---\r?\n", data, re.S)
+    start = re.compile(rb"(?m)^## Review checklist\r?$").search(data, head.end()).end()
     following = re.compile(rb"(?m)^## ").search(data, start)
     last = list(RULE_BYTES.finditer(data, start, following.start() if following else len(data)))[-1]
     ending = re.compile(rb"\r?\n").match(data, last.end()) or re.search(rb"\r?\n", data)
@@ -467,7 +498,12 @@ def staged(path: str, data: bytes) -> str:
 
 
 def write(path: str, data: bytes) -> None:
-    os.replace(staged(path, data), path)
+    temp = staged(path, data)
+    try:
+        os.replace(temp, path)
+    except OSError:
+        os.unlink(temp)
+        raise
 
 
 def write_all(new: Dict[str, bytes], old: Dict[str, bytes]) -> None:
@@ -481,10 +517,10 @@ def write_all(new: Dict[str, bytes], old: Dict[str, bytes]) -> None:
             os.replace(temp, path)
             done.append(path)
     except OSError:
-        for path in done:
-            write(path, old[path])
         for path in set(temps) - set(done):
             os.unlink(temps[path])
+        for path in done:
+            write(path, old[path])
         raise
 
 
@@ -518,7 +554,7 @@ def load_run(folder: str) -> Run:
         packs = {}
         for name, pack in state["packs"].items():
             files = {path: read(os.path.join(folder, sha)) for path, sha in pack["files"].items()}
-            if not files or any(os.path.isabs(path) or digest(data) != pack["files"][path]
+            if not files or any(os.path.isabs(path) or ".." in path.split("/") or digest(data) != pack["files"][path]
                                 for path, data in files.items()):
                 raise ValueError("a copy of a pack is damaged")
             if not all(RULE_LINE.fullmatch(line) for line in pack["added"]):
@@ -596,7 +632,7 @@ def start(root: str, given: List[str]) -> int:
     packs = {name: Copies({rel: read(os.path.join(root, rel)) for rel in files}, [])
              for name, files in own.items()}
     found = scan(root)
-    known = origins(found)
+    set_origins(found)
     rules: Dict[str, List[str]] = defaultdict(list)
     run = new_run(root, given, packs)
 
@@ -638,7 +674,7 @@ def start(root: str, given: List[str]) -> int:
         by_rule[marker.rule][(*key, nth[(marker.path, *key)])].append(marker)
     print("" if by_rule else "\nNo markers in the files.")
     for rule, groups in sorted(by_rule.items(), key=lambda item: (item[0].split(".")[0], int(item[0].split(".")[1]))):
-        first = {key: min(known[(m.text, m.path)] for m in places) for key, places in groups.items()}
+        first = {key: min(m.origin for m in places) for key, places in groups.items()}
         commits = len({o.commit for o in first.values()} - {""})
         print(f"{rule}: {counted(len(groups), 'marker')} from {counted(commits, 'commit')}")
         for text in dict.fromkeys(rules.get(rule, ["text not given; name its pack with --pack"])):
@@ -659,14 +695,15 @@ def start(root: str, given: List[str]) -> int:
     return 0
 
 
-def next_number(found: Scan, name: str, pack: Copies, prefix: str) -> Tuple[int, bool]:
-    """One more than every number this prefix ever had, and whether the whole history was read."""
-    paths = [f":(glob)**/{name}/SKILL.md", ":(glob)**/retired-rules.txt",
-             *(f":(literal){rel}" for rel in pack.files)]
+def next_number(found: Scan, run: Run, prefix: str) -> Tuple[int, bool]:
+    """One more than every number this prefix ever had, in any pack, and whether the whole history was read."""
+    packs = list(run.packs.values())
+    paths = [":(glob)**/*-stack-pack/SKILL.md", ":(glob)**/retired-rules.txt",
+             *(f":(literal){rel}" for pack in packs for rel in pack.files)]
     history = git(found.root, "log", "--all", "-m", "-p", "-U0", "--format=", "--no-color",
                   "--no-textconv", "--no-ext-diff", rf"-G{prefix}\.[0-9]", "--", *paths) if found.commits else ""
-    text = "\n".join([history or "", *found.ids, *pack.added,
-                      *(data.decode("utf-8", "replace") for data in pack.files.values())])
+    text = "\n".join([history or "", *found.ids, *(line for pack in packs for line in pack.added),
+                      *(data.decode("utf-8", "replace") for pack in packs for data in pack.files.values())])
     numbers = re.findall(rf"(?<![\w.]){prefix}\.([0-9]{{1,6}})(?!\w)", text)
     return max(map(int, numbers)) + 1, found.git and not found.shallow and history is not None
 
@@ -701,7 +738,9 @@ def add(folder: str, name: str, rule: str) -> int:
         raise Refused("the pack already has this rule")
 
     prefix = parsed.rules[0][0].split(".")[0]
-    number, complete = next_number(scan(run.root), name, pack, prefix)
+    number, complete = next_number(scan(run.root), run, prefix)
+    if number > 999_999:
+        raise Refused(f"{prefix}.{number - 1} is in use in this repo or was once, and no higher number is allowed")
     line = f"- [ ] {prefix}.{number} — {rule}"
     new = insert(data, line)
     faults = parse(new, name).faults
@@ -731,7 +770,8 @@ def check(folder: str) -> int:
         raise Refused("the repo's packs differ from the start of the run:\n  " + "\n  ".join(changed))
     print(f"The packs are as they were at the start of the run ({len(run.packs)} checked), "
           "apart from lines that add wrote:")
-    lines = [f"- {show(name)}: {line}" for name, pack in run.packs.items() for line in pack.added]
+    lines = [f"- {show(name)}: {line}" for name, pack in run.packs.items() for line in pack.added
+             if line.encode() in read(os.path.join(run.root, next(iter(pack.files)))).splitlines()]
     print("\n".join(lines) or "- none")
     return 0
 
@@ -752,6 +792,8 @@ def main() -> int:
     checking.add_argument("run")
     args = parser.parse_args()
     try:
+        if os.sep != "/":
+            raise Unusable("this script does not run on Windows")
         if args.command == "start":
             return start(args.root, args.pack)
         if args.command == "add":

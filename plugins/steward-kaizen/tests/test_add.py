@@ -2,6 +2,7 @@
 
 import importlib.util
 import os
+import shutil
 import stat
 import sys
 import unittest
@@ -43,6 +44,12 @@ class AddTests(KaizenTestCase):
         self.add("Second.")
         self.check()
 
+    def test_a_comment_in_the_frontmatter_that_looks_like_the_checklist(self):
+        self.write(CLAUDE, SKILL.replace("description:", "## Review checklist\ndescription:"))
+        self.start()
+        self.add()
+        self.assertIn(LAST + f"- [ ] bill.3 — {RULE}\n", self.read(CLAUDE).decode("utf-8"))
+
     def test_line_in_another_section_that_looks_like_a_rule(self):
         pack = SKILL + "- [ ] bill.1 — An example.\n"
         self.write(CLAUDE, pack)
@@ -80,6 +87,32 @@ class IdTests(KaizenTestCase):
         self.write(CLAUDE, SKILL)
         self.write("docs/retired-rules.txt", "# none of these\nother.50 other-stack-pack\nbill.7 billing-stack-pack\n")
         self.assert_next(8)
+
+    def test_a_retired_id_in_a_checklist_line(self):
+        self.write(CLAUDE, SKILL)
+        self.write("retired-rules.txt", "- [ ] bill.7 — An old rule\n")
+        self.assert_next(8)
+
+    def test_an_id_of_another_pack_with_this_prefix(self):
+        self.write(CLAUDE, SKILL)
+        self.write("packs/old-billing-stack-pack/SKILL.md", SKILL.replace("bill.2", "bill.6"))
+        self.assert_next(7)
+
+    def test_an_id_from_before_the_pack_got_another_name(self):
+        self.write(".claude/skills/payments-stack-pack/SKILL.md", SKILL.replace("bill.2", "bill.4"))
+        self.commit()
+        shutil.rmtree(self.path(".claude"))
+        self.write(CLAUDE, SKILL)
+        self.commit()
+        self.assert_next(5)
+
+    def test_no_number_left(self):
+        self.write(CLAUDE, SKILL)
+        self.write("a.py", f"# {marker('bill.999999')}\n")
+        self.start()
+        self.add(code=1)
+        self.assertIn("bill.999999", self.err)
+        self.assertNotIn("1000000", self.err)
 
     def test_an_id_that_only_git_history_knows(self):
         self.write(AGENTS, SKILL.replace("bill.2", "bill.9"))
