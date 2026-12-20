@@ -13,7 +13,7 @@ The script is `scripts/doc_gardner.py` in this skill's folder. It needs `python3
 
 ## Steps
 
-1. **Start.** Name the changed files when the request is about a change; take them from the version control system or from your own work. Include deleted files. Without `--changed` the scope is the whole repo.
+1. **Start.** Name the changed files when the request is about a change; take them from the version control system or from your own work. Include deleted files. They tell the gardner what to compare the docs with. It looks for dead pointers and landed promises in every living doc anyway. Without `--changed` it compares the docs with all the code.
 
    ```
    python3 <script> start <root> --changed <file> <file>
@@ -36,8 +36,8 @@ The script is `scripts/doc_gardner.py` in this skill's folder. It needs `python3
 
    | Exit code | Meaning | Do |
    |-|-|-|
-   | 0 | All corrections are written | Go to step 4 |
-   | 1 | A copy was refused, or a record or dated section changed on disk | Give the refusals to the gardner once, let it mend those copies, and run `apply` again. What is refused again goes into the report |
+   | 0 | No copy was refused, and no record or dated section changed on disk | Go to step 4 |
+   | 1 | A copy was refused, or a record or dated section changed on disk | For refused copies: give the refusals to the gardner once, let it mend those copies, and run `apply` again. What is refused again goes into the report. Nothing refused: go to step 4 |
    | 2 | The run cannot be used | Stop and report the error |
 
    When `apply` says that something changed on disk past the script, do not put the text back. It may be the operator's edit. Say in the report what changed, and whether you or the gardner did it.

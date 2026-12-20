@@ -4,7 +4,7 @@ steward-doc-gardner corrects documentation that no longer matches the code: path
 
 It leaves records alone. A dated research note, a plan or a decision says what was true on its day, and later code does not make it wrong. A script does the writing, and it refuses to change a record or a section with a date in it.
 
-The plugin holds one skill, `doc-gardner`: no hooks and no agents. It works on Claude Code, GitHub Copilot, Codex and pi, in any folder, with or without git.
+The plugin holds one skill, `doc-gardner`: no hooks and no agents. It works on Claude Code, GitHub Copilot, Codex and pi, in any folder, with or without git. It does not run on Windows.
 
 ## Install
 
@@ -20,7 +20,7 @@ pi gets it with the marketplace package: `pi install git:github.com/Engen-Tech/p
 
 ## Use it
 
-Ask for it: "check the docs against the last three commits", or "correct the docs of this repo". To have it run after every piece of work, say so in the repo's `AGENTS.md` or `CLAUDE.md`.
+Ask for it: "check the docs against the last three commits", or "correct the docs of this repo". Dead links and "not yet" for things that exist are corrected in every living doc, also when you name a change. To have it run after every piece of work, say so in the repo's `AGENTS.md` or `CLAUDE.md`.
 
 1. The script copies the living docs to a run folder.
 2. A fresh subagent reads the code and corrects the copies. Where the harness has no subagents, the main agent does it.
@@ -53,7 +53,7 @@ Such a key holds one of these words: `status`, `date`, `dated`, `created`, `writ
 
 **A section in a living doc is a record** when its heading or text carries a date. It stays byte for byte, and a dated heading covers its subsections too. Dates in fenced code do not count, nor do the keys above in front matter. A `.txt` file, or a doc without headings, is one section.
 
-A date is `2026-10-31`, `31 October 2026` or `October 31, 2026`, also with a short month name. In a section's text, a date that is part of a path or file name does not count, so a link to `plans/2026-10-31-search.md` locks nothing.
+A date is `2026-10-31`, `10/31/2026`, `31.10.2026`, `31 October 2026` or `October 31, 2026`, also with `-`, `/` or `.` between the numbers and with a short month name. A date without a day or a year does not count. In a section's text, a date that is part of a path or file name does not count, so a link to `plans/2026-10-31-search.md` locks nothing.
 
 You can ask for a record to be brought up to date. The agent then adds a section with today's date at the end, and keeps the old text.
 
