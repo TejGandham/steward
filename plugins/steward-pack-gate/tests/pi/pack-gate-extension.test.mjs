@@ -260,6 +260,17 @@ test("session shutdown takes back the name the session gave", async () => {
 	assert.equal(process.env[MAIN_SESSION_ENV], undefined);
 });
 
+test("the next session of a process takes over after the first one shuts down", async () => {
+	const { live, tools } = subagents();
+	const root = repo();
+	const first = load(root, tools);
+	await first.fire("session_start", start());
+	await first.fire("session_shutdown", { type: "session_shutdown", reason: "new" });
+	await load(root, tools, "s2").fire("session_start", start("new"));
+	assert.equal(process.env[MAIN_SESSION_ENV], "pi-s2");
+	assert.deepEqual([...live.keys()], ["s2"]);
+});
+
 test("the child handles tool calls only", () => {
 	assert.deepEqual(Object.keys(loadChild("/some/project").handlers), ["tool_call"]);
 });
