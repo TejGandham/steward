@@ -262,14 +262,14 @@ def pre_tool(call: Call) -> Optional[dict]:
     return deny(review_request(findings, "this command runs") + ignored()) if findings else None
 
 
-def named_paths(call, tool_input, text):
+def named_paths(call: Call, tool_input: dict, text: str) -> list:
     folders, paths = [call.cwd], []
     if text:
         try:
             folders, paths = shell.folders_and_paths(shell.parse(text), call.cwd)
         except (OSError, ValueError, RecursionError):
             pass  # go on with the folder the session runs in
-    for key in ("file_path", "notebook_path"):
+    for key in ("file_path", "notebook_path", "path"):  # Copilot names the file in "path"
         if isinstance(tool_input.get(key), str):
             paths.append(shell.resolve(call.cwd, tool_input[key]))
     for key in ("command", "input", "patch"):

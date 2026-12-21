@@ -39,7 +39,7 @@ CONFIG = {"claude": ("CLAUDE_CONFIG_DIR", ".claude"), "codex": ("CODEX_HOME", ".
 class GateTestCase(unittest.TestCase):
     harness = "claude"
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="steward-pack-gate-test-"))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONDONTWRITEBYTECODE": "1"}

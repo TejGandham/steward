@@ -393,6 +393,11 @@ class CopilotTests(TouchedPathTests):
                 self.env["XDG_STATE_HOME"] = os.path.join(self.tmp, str(abs(hash(line))))
                 self.check(tool_name="Edit", tool_input=self.patch(line))
 
+    def test_edit_and_write_objects(self) -> None:
+        self.check(tool_name="Edit", tool_input={"path": "../b/app.py", "old_str": "1", "new_str": "2"})
+        self.env["XDG_STATE_HOME"] = os.path.join(self.tmp, "write")
+        self.check(tool_name="Write", tool_input={"path": self.tmp + "/b/new.py", "file_text": "b = 1\n"})
+
     def test_subagent(self) -> None:
         self.check(tool_name="Edit", tool_input=self.patch("*** Update File: ../b/app.py"), **self.SUB)
 
@@ -409,7 +414,7 @@ class CopilotTests(TouchedPathTests):
 
 
 class HookContractTests(GateTestCase):
-    def test_unknown_harness_or_mode(self):
+    def test_unknown_harness_or_mode(self) -> None:
         for args in ((), ("claude",), ("gemini", "stop"), ("claude", "finish"), ("claude", "stop", "x")):
             done = self.run_script(*args, stdin="{}")
             self.assertEqual((done.returncode, done.out), (2, ""), args)

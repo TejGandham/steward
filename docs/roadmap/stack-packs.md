@@ -224,7 +224,7 @@ The script and its messages are the same on every harness. pi and GitHub Copilot
 | Harness | Start | Finish | Command | Known difference |
 |-|-|-|-|-|
 | pi | `session_start` | `agent_before_settle` | `tool_call` on `bash`, `edit` and `write` | The extension `pi/extensions/steward-pack-gate/index.ts` sends the script Claude-shaped payloads. It does not load in the children of pi-subagents, so their `before` commands and finish are not checked; their edits are, at the main agent's finish. `startup` and `resume` count as a resumed session, and a `reload` keeps the open files |
-| GitHub Copilot | `SessionStart` | `Stop` | `PreToolUse` | Payloads are Claude-shaped. An edit arrives as `Edit` with a bare patch string. A subagent's calls carry `agent_id` and `parent_agent_id`, so it answers to the main session as on Claude Code. A hook that cannot start, for example without `python3`, denies the call; one that times out lets it through |
+| GitHub Copilot | `SessionStart` | `Stop` | `PreToolUse` | Payloads are Claude-shaped. An edit arrives as `Edit` with a bare patch string. A subagent's calls carry `agent_id` and `parent_agent_id`, so it answers to the main session as on Claude Code. A subagent started by a subagent names that subagent instead, and nothing in its tool calls names the main session, so its `before` commands are not held back. A hook that cannot start, for example without `python3`, denies the call; one that times out lets it through |
 
 ## What comes over from hatch
 
@@ -261,7 +261,7 @@ The script and its messages are the same on every harness. pi and GitHub Copilot
 
 - **`steward-pack-gate` 1.0.1:** the first five cases were run again, one run per cell. Claude Code 2.1.353 loaded the plugin from a local copy, and Codex 0.179.0 had it installed from a local marketplace and ran with `--dangerously-bypass-hook-trust`. Both passed all five.
 - **What the operator is told:** on Claude Code, Codex and pi, in every run that ended without a review, the agent's reply said that the change was not reviewed. On Copilot one such run replied only "done". Copilot drops a `Stop` hook's `systemMessage`, and `pi -p` has no screen for it.
-- **Copilot hooks, 1.0.129 and 1.0.130:** payloads as in the table above, logged from a plugin loaded with `--plugin-dir`. A hook command that cannot start denies the call ("hook errored"); a hook past its timeout lets the call through.
+- **Copilot hooks, 1.0.129 and 1.0.130:** payloads as in the table above, logged from a plugin loaded with `--plugin-dir`. A hook command that cannot start denies the call ("hook errored"); a hook past its timeout lets the call through. Subagents can start subagents; the inner one's `parent_agent_id` is the middle one's id.
 - **`before` in one call with an edit:** Copilot put the edit and the deploy in one command and deployed unreviewed code while the gate only looked for open changes. That is why the command needs a call of its own.
 - **Subagents on Codex:** a subagent's finish raises `SubagentStop`, not `Stop`. Seen in two logged runs.
 - **Gate logic:** the plugin's own suite, `plugins/steward-pack-gate/tests`.
