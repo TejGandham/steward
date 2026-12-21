@@ -2,8 +2,9 @@
 // through the installed pi-subagents and prints the results as JSON.
 //
 // usage: node resolve_model.mjs <pi-subagents dir> <sha256 of stdin>   (corpus on stdin)
-// stdin:  {"avails": [[[provider, id], ...]], "resolve": [[model, avail index, preferred]],
+// stdin:  {"avails": [[[provider, id], ...]], "known": [provider], "resolve": [[model, avail index, preferred]],
 //          "normalize": [string], "package": [string], "frontmatter": [string]}
+//         "known" is every provider of the catalog, available or not (knownModelProviders).
 // stdout: "<sha256 of body>\n<body>", body is
 //         {"version", "resolve": [string|null], "normalize": [string],
 //          "package": [{packageName}|{error: true}], "frontmatter": [object]}
@@ -36,10 +37,12 @@ const version = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).vers
   const parent = { provider: "amorphic", id: "claude-opus-5-5" };
   const avails = (corpus.avails ?? []).map((list) =>
     list.map(([provider, id]) => ({ provider, id, fullId: `${provider}/${id}` })));
+  const known = corpus.known ?? [];
+  const options = { knownProviders: () => known };
   const resolve = (corpus.resolve ?? []).map(([model, availIndex, preferred]) => {
     try {
       const avail = avails[availIndex].map((m) => ({ ...m }));
-      return resolveEffectiveSubagentModel(undefined, model, parent, avail, preferred ?? undefined, {}) ?? null;
+      return resolveEffectiveSubagentModel(undefined, model, parent, avail, preferred ?? undefined, options) ?? null;
     } catch (error) {
       return `THROW:${error.message}`;
     }
