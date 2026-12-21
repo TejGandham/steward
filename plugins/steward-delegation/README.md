@@ -336,7 +336,7 @@ A sync launch is logged when its result comes back, and an async launch when it 
 
 Not logged: a foreground run that is detached, paused after an interrupt, or stopped without an error, and a workflow child that is pending, running, detached, paused or stopped when its workflow reports. pi-subagents 0.91.0 reports the end of a detached run in an event that names no model. A paused run that you continue logs as a new launch.
 
-`kind` for an async run and for a workflow child is decided at launch, from the relaunch and escalation models current then. That launch record lives in memory only: if you `/reload` before the run finishes, its line is still written but logs `kind: plain` with no passed model.
+`kind` for an async run and for a workflow child is decided at launch, from the relaunch and escalation models current then. That launch record lives in memory only: if you `/reload` before the run finishes, its line is still written but logs `kind: plain` with no passed model. A run on another machine then logs its directory there as `cwd`, with `remote: null`.
 
 **Reading it.** `/steward-models stats` reads the live file only, not the rotated ones, and summarizes the last 7 days; `/steward-models stats --days 30` a longer window. For each profile and model it shows launches, successes, errors (provider and other), success rate, median and 90th-percentile duration, relaunches and escalations. Lines it cannot read are skipped and counted at the end. The output goes where `check` output goes. A low success rate on a cheap model is the signal to move that profile up; many provider errors point at the provider, not the model.
 
