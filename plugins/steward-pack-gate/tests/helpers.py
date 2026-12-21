@@ -31,17 +31,20 @@ Any Python file.
 - [ ] py.2 — No mutable default argument.
 """
 PASS = {"py.1": "pass", "py.2": "pass"}
+# Each harness's config folder: the variable that names it, and the default under HOME.
+CONFIG = {"claude": ("CLAUDE_CONFIG_DIR", ".claude"), "codex": ("CODEX_HOME", ".codex"),
+          "copilot": ("COPILOT_HOME", ".copilot"), "pi": ("PI_CODING_AGENT_DIR", ".pi/agent")}
 
 
 class GateTestCase(unittest.TestCase):
     harness = "claude"
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="steward-pack-gate-test-"))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONDONTWRITEBYTECODE": "1"}
         for key, name in (("HOME", "home"), ("XDG_STATE_HOME", "state"),
-                          ("CLAUDE_CONFIG_DIR", "claude"), ("CODEX_HOME", "codex")):
+                          *((variable, harness) for harness, (variable, _) in CONFIG.items())):
             self.env[key] = os.path.join(self.tmp, name)
             os.makedirs(self.env[key])
         self.state = os.path.join(self.env["XDG_STATE_HOME"], "steward-pack-gate")

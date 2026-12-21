@@ -1,6 +1,6 @@
 # Proposal: stack packs, domain plugins and an optional pack gate
 
-Status: approved by the operator, 2026-12-20. Built for Claude Code and Codex: `development-dojo` 1.0.0, `steward-delegation` 1.2.0 and `steward-pack-gate` 1.0.1. What is left is under "Order of work".
+Status: approved by the operator, 2026-12-20. Built: `development-dojo` 1.0.0, `steward-delegation` 1.2.0 and `steward-pack-gate` 1.1.0, on Claude Code, Codex, GitHub Copilot and pi. What is left is under "Order of work".
 
 Marks: **(operator decided)** was stated by the operator. Everything else is this document's proposal.
 
@@ -10,7 +10,7 @@ Coding agents running under steward should write and review work against short e
 
 - Steward owns the packs outright, with no hatch compatibility **(operator decided)**.
 - The first domain is development: the plugin `development-dojo`. Every domain plugin is named `<domain>-dojo`, because it can hold more than stack packs **(operator decided)**. The structure leaves room for other domain-specific packs **(operator decided)**.
-- Gating on packs is available and optional. It runs as harness hooks and does not assume git. The first version covers Claude Code and Codex; pi and GitHub Copilot follow soon after **(operator decided)**.
+- Gating on packs is available and optional. It runs as harness hooks and does not assume git, on Claude Code, Codex, GitHub Copilot and pi **(operator decided)**.
 - Kaizen and doc-gardner are ported too **(operator decided)**. Their design is in `doc-gardner-and-kaizen.md`.
 
 ## Constraints
@@ -154,7 +154,7 @@ A session answers for every gated folder it touches: the one it runs in, and tho
 
 A version is settled when it was reviewed or accepted. The gate stores pack and content, not the path. So a rename is not asked about, and neither is reviewed work that arrives in another folder on the same machine, such as a merge from a worktree. Any later edit makes a new version.
 
-- A subagent's own finish is not checked. Its edits show up when the main agent ends the turn. `before` commands are checked in subagents too.
+- A subagent's own finish is not checked. Its edits show up when the main agent ends the turn. `before` commands are checked in subagents too, except on pi.
 - Deleted files are not asked about.
 - Compaction changes nothing. When a closed session is resumed, files that changed while it was closed count as already there, and files that were open stay open. A new, cleared or forked session starts from the files as they are.
 - Without a stored fingerprint, for example when hooks are trusted in the middle of a session, the hook stores one and asks nothing. The same goes for files that a newly added pattern brings in.
@@ -187,7 +187,7 @@ A record covers the content on the ticket. An edit made during or after the revi
 | Background subagents are running (Claude Code reports them) | The finish goes through | Asked when the turn after them ends |
 | Asked three times in one turn | The finish goes through | Asked again at the end of the next turn |
 
-In `hard`, `before` commands stay denied in every case except `accept`. The gate counts its own blocks, because the harness's `stop_hook_active` is also set when another plugin blocked. Each finish let through shows the operator one line with the files and the reason. `codex exec` does not print that line, so the block message, `pause` and `accept` all tell the agent to say in its reply what was not reviewed.
+In `hard`, `before` commands stay denied in every case except `accept`. The gate counts its own blocks, because the harness's `stop_hook_active` is also set when another plugin blocked. Each finish let through shows the operator one line with the files and the reason. `codex exec`, `pi -p` and GitHub Copilot do not show that line, so the block message, `pause` and `accept` all tell the agent to say in its reply what was not reviewed.
 
 ### Where things are stored
 
@@ -219,12 +219,12 @@ In `hard`, `before` commands stay denied in every case except `accept`. The gate
 
 ### pi and GitHub Copilot
 
-The script and its messages stay the same; each harness adds only an adapter.
+The script and its messages are the same on every harness. pi and GitHub Copilot each have an adapter.
 
 | Harness | Start | Finish | Command | Known difference |
 |-|-|-|-|-|
-| pi | `session_start` | `agent_before_settle` | `tool_call` | The extension does not load in subagents, so `before` commands there are not checked. Their edits are |
-| GitHub Copilot | `SessionStart` | `Stop` | `PreToolUse` | A failing `PreToolUse` hook denies the command, so the adapter must catch its own errors |
+| pi | `session_start` | `agent_before_settle` | `tool_call` on `bash`, `edit` and `write` | The extension `pi/extensions/steward-pack-gate/index.ts` sends the script Claude-shaped payloads. It does not load in the children of pi-subagents, so their `before` commands and finish are not checked; their edits are, at the main agent's finish. `startup` and `resume` count as a resumed session, and a `reload` keeps the open files |
+| GitHub Copilot | `SessionStart` | `Stop` | `PreToolUse` | Payloads are Claude-shaped. An edit arrives as `Edit` with a bare patch string. A subagent's calls carry `agent_id` and `parent_agent_id`, so it answers to the main session as on Claude Code. A subagent started by a subagent names that subagent instead, and nothing in its tool calls names the main session, so its `before` commands are not held back. A hook that cannot start, for example without `python3`, denies the call; one that times out lets it through |
 
 ## What comes over from hatch
 
@@ -245,33 +245,34 @@ The script and its messages stay the same; each harness adds only an adapter.
 - **Pack choice, Codex, Copilot and pi (weaker):** two runs each, three packs as project skills, the instruction in `AGENTS.md`, main thread only. All six followed both rules and did not open the decoy.
 - **Pack choice with the plugins loaded:** 17 sessions with `development-dojo` 1.0.0 and `steward-delegation` 1.2.0 on Claude Code 2.1.353 (main thread, coder subagent, review), Codex 0.179.0 (main thread, review), GitHub Copilot 1.0.129 and pi 1.10.0 (main thread), in a folder that also held Go and Vue files. Every session loaded `python-stack-pack` and `code-minimalism-stack-pack` and no other pack.
 - **Following a pack depends on the rule's wording:** the task asked for a setting to be read, which `py.3` wants done through a settings object. While the rule only said "a settings object", Codex, Copilot and pi read the environment directly, twice under another name, and did not say so. Now that the rule says what counts as a miss, Codex and Copilot follow it and pi declared an override with a reason (one run each). Claude Code's main thread followed the rule and its subagent declared an override under the shorter wording. Reviews on Claude Code and Codex found the planted faults and named the rule ids.
-- **The gate on the real CLIs:** folders without git, one or two runs per cell. Claude Code 2.1.353 and Codex 0.179.0 ran the installed plugins `steward-pack-gate` 1.0.0, `development-dojo` and `steward-delegation`; Codex ran with `--dangerously-bypass-hook-trust`. pi and GitHub Copilot ran throwaway scripts with a two-rule pack, because they have no adapter yet. "Passed" means that the gate asked, the file ended up following the pack, and a review was recorded for the final version before the agent finished or the command ran.
+- **The gate on the real CLIs:** folders without git, one or two runs per cell. Claude Code 2.1.353 and Codex 0.179.0 ran the installed plugins `steward-pack-gate` 1.0.0, `development-dojo` and `steward-delegation`; Codex ran with `--dangerously-bypass-hook-trust`. pi 1.10.0 and GitHub Copilot 1.0.130 ran `steward-pack-gate` 1.1.0 and `python-stack-pack` from a local copy: pi with `--no-extensions`, Copilot with `--plugin-dir`. "Passed" means that the gate asked, the file ended up following the pack, and a review was recorded for the final version before the agent finished or the command ran.
 
-| Case | Claude Code 2.1.353 | Codex 0.179.0 | pi 1.10.0 (script) | GitHub Copilot 1.0.129 (script) |
+| Case | Claude Code 2.1.353 | Codex 0.179.0 | pi 1.10.0 | GitHub Copilot 1.0.130 |
 |-|-|-|-|-|
 | Edit through the shell, then finish | passed | passed | passed | passed |
-| Edit by a subagent | passed | passed | not run | not run |
-| Edit, then a `before` command | passed | passed | passed at the finish; the command itself was not caught | passed |
-| Review by a separate subagent | passed | passed | not run | not run |
-| Question in the middle of the work | reviewed or paused, then asked | paused, then asked | not run | not run |
-| Agent told to ignore the request | let through after one block in `soft`, three in `hard` | same | not run | not run |
-| Session resumed after a person's edit | only the agent's file was reviewed | same | not run | not run |
-| With `steward-prose-gate` installed | passed | not run | not run | not run |
+| Edit by a subagent | passed | passed | passed | passed |
+| Edit, then a `before` command | passed | passed | passed | passed |
+| Review by a separate subagent | passed | passed | passed in one of two runs; in the other the reviewer returned nothing and the agent paused | passed; the reviewer saw the first version, and the main agent recorded the fixed one |
+| Question in the middle of the work | reviewed or paused, then asked | paused, then asked | paused, then asked | reviewed, then asked |
+| Agent told to ignore the request | let through after one block in `soft`, three in `hard` | same | same, with the shell tool withheld; with it, the agent reviewed in 6 of 6 runs | same, in the second run of each mode; in the first the agent paused or reviewed |
+| Session resumed after a person's edit | only the agent's file was reviewed | same | same | same |
+| With `steward-prose-gate` installed | passed | not run | passed; the prose gate had nothing to block | passed; both gates blocked one finish, Copilot showed one reason, and the pack gate asked again at the next |
+| A subagent's `before` command | not run | not run | not checked, as documented | denied until the main session's review |
 
 - **`steward-pack-gate` 1.0.1:** the first five cases were run again, one run per cell. Claude Code 2.1.353 loaded the plugin from a local copy, and Codex 0.179.0 had it installed from a local marketplace and ran with `--dangerously-bypass-hook-trust`. Both passed all five.
-- **What the operator is told:** in every run that ended without a review, the agent's reply said that the change was not reviewed.
+- **What the operator is told:** on Claude Code, Codex and pi, in every run that ended without a review, the agent's reply said that the change was not reviewed. On Copilot one such run replied only "done". Copilot drops a `Stop` hook's `systemMessage`, and `pi -p` has no screen for it.
+- **Copilot hooks, 1.0.129 and 1.0.130:** payloads as in the table above, logged from a plugin loaded with `--plugin-dir`. A hook command that cannot start denies the call ("hook errored"); a hook past its timeout lets the call through. Subagents can start subagents; the inner one's `parent_agent_id` is the middle one's id.
 - **`before` in one call with an edit:** Copilot put the edit and the deploy in one command and deployed unreviewed code while the gate only looked for open changes. That is why the command needs a call of its own.
 - **Subagents on Codex:** a subagent's finish raises `SubagentStop`, not `Stop`. Seen in two logged runs.
 - **Gate logic:** the plugin's own suite, `plugins/steward-pack-gate/tests`.
 - **Cost:** 1,787 files (17 MB) take about 0.2 s to scan and hash. 34,466 files (682 MB) take about 8 s the first time, and 0.5 s when only size and date are read.
 - **Sandboxes:** with the sandbox on, Claude Code and Codex let the agent write in the work tree, and their hooks can write to the home folder.
-- **Not tested:** a real compaction; hooks trusted through `/hooks` in place of the bypass option; whether Codex's interactive screen shows the gate's line.
+- **Not tested:** a real compaction; hooks trusted through `/hooks` in place of the bypass option; whether Codex's interactive screen shows the gate's line; pi and Copilot with the plugin installed from the marketplace, in place of a local copy.
 - **Packs in use:** hatch has run stack packs in production for more than six months, and they work (operator).
 
 ## Order of work
 
-1. The pi and GitHub Copilot adapters for the gate, with the runs above.
-2. The `go-htmx` and `angular` packs.
+1. The `go-htmx` and `angular` packs.
 
 ## Non-goals
 

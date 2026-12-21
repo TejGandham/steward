@@ -10,10 +10,12 @@ import unittest
 from helpers import PLUGIN_ROOT, GateTestCase
 
 NAME = "steward-pack-gate"
-MANIFESTS = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json")
+MANIFESTS = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".github/plugin/plugin.json")
 HOOK_FILES = {"claude": ("hooks/hooks.json", "${CLAUDE_PLUGIN_ROOT}"),
-              "codex": ("codex/hooks.json", "${PLUGIN_ROOT}")}
-MATCHERS = {"claude": "^(Bash|Edit|Write|MultiEdit|NotebookEdit)$", "codex": "^(Bash|apply_patch)$"}
+              "codex": ("codex/hooks.json", "${PLUGIN_ROOT}"),
+              "copilot": ("copilot/hooks.json", "${PLUGIN_ROOT}")}
+MATCHERS = {"claude": "^(Bash|Edit|Write|MultiEdit|NotebookEdit)$", "codex": "^(Bash|apply_patch)$",
+            "copilot": "^(Bash|Edit|Write|MultiEdit|NotebookEdit)$"}
 
 
 def load(name):
@@ -31,7 +33,7 @@ class ManifestTests(unittest.TestCase):
         for name in MANIFESTS:
             with self.subTest(name):
                 data = load(name)
-                self.assertEqual((data["name"], data["version"]), (NAME, "1.0.1"))
+                self.assertEqual((data["name"], data["version"]), (NAME, "1.1.0"))
                 self.assertEqual(data["author"], {"name": "Engen Inc.", "url": "https://engen.tech"})
                 self.assertEqual(data["license"], "UNLICENSED")
                 self.assertNotIn("dependencies", data)
@@ -45,9 +47,12 @@ class ManifestTests(unittest.TestCase):
         for path in (data["skills"], data["hooks"], interface["logo"], interface["composerIcon"]):
             self.assertTrue((PLUGIN_ROOT / path).exists(), path)
 
-    def test_only_the_supported_harnesses(self):
-        for name in (".github", "copilot", "pi", "package.json"):
-            self.assertFalse((PLUGIN_ROOT / name).exists(), name)
+    def test_copilot_and_pi_paths(self) -> None:
+        data = load(".github/plugin/plugin.json")
+        self.assertEqual((data["skills"], data["hooks"]), (["skills/"], "copilot/hooks.json"))
+        for path in ("skills", "copilot/hooks.json", "pi/extensions/steward-pack-gate/index.ts"):
+            self.assertTrue((PLUGIN_ROOT / path).exists(), path)
+        self.assertFalse((PLUGIN_ROOT / "package.json").exists())
 
 
 class HookFileTests(GateTestCase):

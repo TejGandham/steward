@@ -6,7 +6,7 @@ import os
 import shutil
 import unittest
 
-from helpers import PACK, GateTestCase
+from helpers import CONFIG, PACK, GateTestCase
 
 
 class ChangedFileTests(GateTestCase):
@@ -377,9 +377,45 @@ class CodexPatchTests(TouchedPathTests):
         self.command("apply_patch <<'EOF'\n" + self.patch("*** Update File: @/b/app.py") + "\nEOF")
 
 
+class CopilotTests(TouchedPathTests):
+    """Copilot sends an edit as a patch string. A subagent's calls carry its own
+    session id, and the main session's id in parent_agent_id."""
+
+    harness = "copilot"
+    SUB = {"session": "sub1", "agent_id": "sub1", "parent_agent_id": "s1"}
+
+    def patch(self, line: str) -> str:
+        return "*** Begin Patch\n%s\n*** End Patch\n" % line.replace("@", self.tmp)
+
+    def test_patch_string(self) -> None:
+        for line in ("*** Add File: ../b/new.py", "*** Update File: @/b/app.py"):
+            with self.subTest(line):
+                self.env["XDG_STATE_HOME"] = os.path.join(self.tmp, str(abs(hash(line))))
+                self.check(tool_name="Edit", tool_input=self.patch(line))
+
+    def test_edit_and_write_objects(self) -> None:
+        self.check(tool_name="Edit", tool_input={"path": "../b/app.py", "old_str": "1", "new_str": "2"})
+        self.env["XDG_STATE_HOME"] = os.path.join(self.tmp, "write")
+        self.check(tool_name="Write", tool_input={"path": self.tmp + "/b/new.py", "file_text": "b = 1\n"})
+
+    def test_subagent(self) -> None:
+        self.check(tool_name="Edit", tool_input=self.patch("*** Update File: ../b/app.py"), **self.SUB)
+
+    def test_subagent_before_command_answers_to_the_main_session(self) -> None:
+        r = self.started()
+        self.write(r, "app.py", "a = 2\n")
+        self.assertEqual(self.bash(r, "git push", **self.SUB), "deny")
+
+    def test_subagent_finish_is_not_checked(self) -> None:
+        r = self.started()
+        self.write(r, "app.py", "a = 2\n")
+        self.assertEqual(self.stop(r, **self.SUB), "ok")
+        self.assertEqual(self.stop(r), "block")
+
+
 class HookContractTests(GateTestCase):
-    def test_unknown_harness_or_mode(self):
-        for args in ((), ("claude",), ("pi", "stop"), ("claude", "finish"), ("claude", "stop", "x")):
+    def test_unknown_harness_or_mode(self) -> None:
+        for args in ((), ("claude",), ("gemini", "stop"), ("claude", "finish"), ("claude", "stop", "x")):
             done = self.run_script(*args, stdin="{}")
             self.assertEqual((done.returncode, done.out), (2, ""), args)
 
@@ -411,8 +447,8 @@ class HookContractTests(GateTestCase):
 
 
 class SwitchTests(GateTestCase):
-    def test_file_then_variable(self):
-        for harness, folder in (("claude", "CLAUDE_CONFIG_DIR"), ("codex", "CODEX_HOME")):
+    def test_file_then_variable(self) -> None:
+        for harness, (folder, _) in CONFIG.items():
             with self.subTest(harness):
                 self.harness = harness
                 r = self.started(harness)
@@ -427,12 +463,12 @@ class SwitchTests(GateTestCase):
                 os.remove(switch)
                 self.assertEqual(self.stop(r), "block")
 
-    def test_default_config_folders(self):
-        for harness in ("claude", "codex"):
-            env = {k: v for k, v in self.env.items() if k not in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")}
+    def test_default_config_folders(self) -> None:
+        env = {k: v for k, v in self.env.items() if k not in [v for v, _ in CONFIG.values()]}
+        for harness, (_, folder) in CONFIG.items():
             r = self.started("d-" + harness)
             self.write(r, "app.py", "a = '%s'\n" % harness)
-            self.write(env["HOME"], "." + harness + "/steward-pack-gate/gate", "off")
+            self.write(env["HOME"], folder + "/steward-pack-gate/gate", "off")
             self.assertEqual(self.stop(r, harness=harness, env=env), "ok")
 
 

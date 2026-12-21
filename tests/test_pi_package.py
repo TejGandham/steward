@@ -12,8 +12,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Plugins whose skills/ folder pi must not load: the first has its own pi/skills,
-# the others do not run on pi.
-SKILLS_NOT_FOR_PI = {"steward-delegation", "steward-orchestration", "steward-pack-gate"}
+# the other does not run on pi.
+SKILLS_NOT_FOR_PI = {"steward-delegation", "steward-orchestration"}
 
 
 class PiPackageManifestTests(unittest.TestCase):
