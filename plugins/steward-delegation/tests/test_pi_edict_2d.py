@@ -104,14 +104,19 @@ class PiEdictModelPlanTests(unittest.TestCase):
         self.assertIn("runs.run(key, { agent, task, model })", call)
 
     def test_codemode_calls_go_through_a_script(self):
-        # With Pi's codemode active a session declares only `subagent` and `subagent_wait`;
-        # scripts call the other tools, and a launch from a script always runs in the
-        # background (pi-subagents 0.91.0 docs/tool-reference.md, "Core tools").
+        # With Pi's codemode active a session declares `subagent` and `subagent_wait` of the
+        # nine tools, or only `subagent_wait` with `codemode.mode: "only"`; scripts call the
+        # others, and a launch from a script always runs in the background (pi-subagents
+        # 0.91.0 docs/tool-reference.md, "Rules that hold for every tool").
         call = _section(self.text, "## How to call")
-        line = next((item for item in call.splitlines() if "codemode" in item), "")
-        self.assertIn("`subagent` and `subagent_wait`", line)
+        line = next((item for item in call.splitlines() if "With codemode on" in item), "")
         self.assertIn("from a codemode script", line)
         self.assertIn("leave `async` out", line)
+        self.assertIn("wait with `subagent_wait`", line)
+        self.assertNotIn("only `subagent` and `subagent_wait`", line)
+        # With `codemode.mode: "only"` scripts call `subagent` too, so a missing tool means
+        # no delegation only while codemode is off.
+        self.assertIn("If `subagent` is not in your tool list and codemode is off, delegation is unavailable", call)
 
     def test_no_in_reply_workflow_block(self):
         self.assertNotIn("workflow: true", self.text)
