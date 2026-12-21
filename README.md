@@ -24,7 +24,7 @@ This repo is where the plugins are built. You install them from the Engen-Tech m
 - **[steward-delegation](plugins/steward-delegation/README.md)**: the delegation edict, seven pinned subagent profiles chosen by how hard the task is, and a gate that checks long runs of direct edits on the main thread.
 - **[steward-orchestration](plugins/steward-orchestration/README.md)**: primary and secondary session roles for initiatives that span several sessions. Claude Code only.
 - **[steward-pack-gate](plugins/steward-pack-gate/README.md)**: makes sure that changed files are reviewed against the stack packs your repo names, before the agent finishes or runs a command such as a push. A repo switches it on with a file.
-- **[development-dojo](plugins/development-dojo/README.md)**: stack packs, which are short rule sets with a review checklist, for Python, FastAPI, Go naming, Vue, and writing less code. Skills only.
+- **[development-dojo](plugins/development-dojo/README.md)**: stack packs, which are short rule sets with a review checklist, for Python, FastAPI, Go naming, Go with htmx, Vue, Angular, and writing less code. Skills only.
 - **[steward-kaizen](plugins/steward-kaizen/README.md)**: improves your repo's own stack packs from the overrides that keep coming back, or from a lesson you give it. It adds rules, and only proposes to change or loosen one.
 - **[steward-doc-gardner](plugins/steward-doc-gardner/README.md)**: corrects docs that no longer match the code. It leaves dated notes, plans, decisions and changelogs as they are.
 
