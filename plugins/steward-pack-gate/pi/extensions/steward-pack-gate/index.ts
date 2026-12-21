@@ -25,6 +25,11 @@ export const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), ".."
 export const HOOK_SCRIPT = resolve(PLUGIN_ROOT, "hooks", "pack_gate.py");
 /** This plugin's extension for pi-subagents child sessions: see child.ts. */
 export const CHILD_EXTENSION = resolve(dirname(fileURLToPath(import.meta.url)), "child.ts");
+/**
+ * Environment variable that names the main session to its children: the id this file sends to the
+ * script. A child started in this process reads it here, and a background child's process inherits it.
+ */
+export const MAIN_SESSION_ENV = "STEWARD_PACK_GATE_PI_MAIN";
 /** Kill time for one hook call. */
 export const HOOK_TIMEOUT_MS = 30_000;
 
@@ -215,6 +220,8 @@ export default function packGate(pi: ExtensionAPI): void {
 			// fail open
 		}
 		try {
+			// Always, also without pi-subagents: a pi started from another pi's shell inherits that one's value.
+			process.env[MAIN_SESSION_ENV] = sessionId(ctx);
 			await requireInChildren(pi, ctx.sessionManager.getSessionId());
 		} catch (error) {
 			// fail open: the children run unchecked, as they do without this registration

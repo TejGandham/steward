@@ -13,16 +13,17 @@ import { fileURLToPath } from "node:url";
 import packGate, {
 	CHILD_EXTENSION,
 	HOOK_SCRIPT,
+	MAIN_SESSION_ENV,
 	PLUGIN_ROOT,
 	isGateRetry,
 	sessionSource,
 } from "../../pi/extensions/steward-pack-gate/index.ts";
-import packGateChild, { mainSessionId } from "../../pi/extensions/steward-pack-gate/child.ts";
+import packGateChild from "../../pi/extensions/steward-pack-gate/child.ts";
 
 /** The table steward plugins share to register child extensions: see index.ts. */
 const CHILD_SLOTS = Symbol.for("steward.pi.child-extensions.v1");
 
-const ENV_KEYS = ["HOME", "XDG_STATE_HOME", "PI_CODING_AGENT_DIR", "STEWARD_PACK_GATE", "STEWARD_PACK_GATE_PYTHON", "PI_SUBAGENT_CHILD"];
+const ENV_KEYS = ["HOME", "XDG_STATE_HOME", "PI_CODING_AGENT_DIR", "STEWARD_PACK_GATE", "STEWARD_PACK_GATE_PYTHON", "PI_SUBAGENT_CHILD", MAIN_SESSION_ENV];
 
 let tmp;
 let savedEnv;
@@ -34,7 +35,7 @@ beforeEach(() => {
 	process.env.HOME = join(tmp, "home");
 	process.env.XDG_STATE_HOME = join(tmp, "state");
 	process.env.PI_CODING_AGENT_DIR = join(tmp, "config");
-	for (const k of ["STEWARD_PACK_GATE", "STEWARD_PACK_GATE_PYTHON", "PI_SUBAGENT_CHILD"]) delete process.env[k];
+	for (const k of ["STEWARD_PACK_GATE", "STEWARD_PACK_GATE_PYTHON", "PI_SUBAGENT_CHILD", MAIN_SESSION_ENV]) delete process.env[k];
 });
 
 afterEach(() => {
@@ -209,29 +210,14 @@ function subagents() {
 	return { live, tools: [{ name: "subagent", sourceInfo: { baseDir } }] };
 }
 
-/** Session files laid out as pi-subagents does: a main session (id s1), its child, and that child's child. */
-function sessionFiles(mainHeader = {}) {
-	const main = join(tmp, "sessions", "2026-12-21T00-00-00-000Z_s1.jsonl");
-	const child = join(tmp, "sessions", "2026-12-21T00-00-00-000Z_s1", "call-1", "run-0", "session.jsonl");
-	const nested = join(dirname(child), "session", "call-2", "run-0", "session.jsonl");
-	const write = (file, header) => {
-		mkdirSync(dirname(file), { recursive: true });
-		writeFileSync(file, `${JSON.stringify({ type: "session", version: 3, ...header })}\n{"type":"model_change"}\n`);
-	};
-	write(main, { id: "s1", ...mainHeader });
-	write(child, { id: "c1", parentSession: main });
-	write(nested, { id: "c2", parentSession: child });
-	return { main, child, nested };
-}
-
-function loadChild(cwd, sessionFile) {
+function loadChild(cwd) {
 	const handlers = {};
 	packGateChild({
 		on(name, handler) {
 			(handlers[name] ??= []).push(handler);
 		},
 	});
-	const ctx = { cwd, hasUI: false, sessionManager: { getSessionId: () => "c1", getSessionFile: () => sessionFile } };
+	const ctx = { cwd, hasUI: false, sessionManager: { getSessionId: () => "c1" } };
 	return { handlers, toolCall: (toolName, input) => handlers.tool_call[0](call(toolName, input), ctx) };
 }
 
@@ -250,31 +236,14 @@ test("the child extension sits beside the main one", () => {
 	assert.equal(existsSync(CHILD_EXTENSION), true);
 });
 
-test("mainSessionId: the session whose folder holds the child's file", () => {
-	assert.equal(mainSessionId(sessionFiles().child), "s1");
-});
-
-test("mainSessionId: a child of a child names the main session", () => {
-	assert.equal(mainSessionId(sessionFiles().nested), "s1");
-});
-
-test("mainSessionId: a forked main session is not traced back to its origin", () => {
-	const origin = join(tmp, "sessions", "origin.jsonl");
-	const { child } = sessionFiles({ parentSession: origin });
-	writeFileSync(origin, `${JSON.stringify({ type: "session", id: "origin" })}\n`);
-	assert.equal(mainSessionId(child), "s1");
-});
-
-test("mainSessionId: nothing without a session file around the child's", () => {
-	const lone = join(tmp, "lone", "session.jsonl");
-	mkdirSync(dirname(lone));
-	writeFileSync(lone, `${JSON.stringify({ type: "session", id: "c1" })}\n`);
-	assert.equal(mainSessionId(lone), undefined);
-	assert.equal(mainSessionId(undefined), undefined);
+test("session start names this session for its children, over an inherited name", async () => {
+	process.env[MAIN_SESSION_ENV] = "pi-outer-session";
+	await load(repo()).fire("session_start", start());
+	assert.equal(process.env[MAIN_SESSION_ENV], "pi-s1");
 });
 
 test("the child handles tool calls only", () => {
-	assert.deepEqual(Object.keys(loadChild("/some/project", undefined).handlers), ["tool_call"]);
+	assert.deepEqual(Object.keys(loadChild("/some/project").handlers), ["tool_call"]);
 });
 
 test("a child's git push is held back by the main session's open file", async () => {
@@ -282,7 +251,7 @@ test("a child's git push is held back by the main session's open file", async ()
 	const { fire } = load(root);
 	await fire("session_start", start());
 	writeFileSync(join(root, "app.py"), "a = 2\n");
-	const result = await loadChild(root, sessionFiles().child).toolCall("bash", { command: "git push" });
+	const result = await loadChild(root).toolCall("bash", { command: "git push" });
 	assert.equal(result.block, true);
 	assert.match(result.reason, /python-stack-pack/);
 });
@@ -291,7 +260,7 @@ test("a child's folder is checked when the main session finishes", async () => {
 	const other = repo("hard", "other");
 	const { fire } = load(repo());
 	await fire("session_start", start());
-	assert.equal(await loadChild(other, sessionFiles().child).toolCall("write", { path: "app.py" }), undefined);
+	assert.equal(await loadChild(other).toolCall("write", { path: "app.py" }), undefined);
 	writeFileSync(join(other, "app.py"), "a = 2\n");
 	const result = await fire("agent_before_settle", settle([user, answer]));
 	assert.equal(result.continue, true);
@@ -300,21 +269,14 @@ test("a child's folder is checked when the main session finishes", async () => {
 
 test("a child's other tools never run python", async () => {
 	const ran = pythonSpy();
-	assert.equal(await loadChild(repo(), sessionFiles().child).toolCall("read", { path: "app.py" }), undefined);
+	process.env[MAIN_SESSION_ENV] = "pi-s1";
+	assert.equal(await loadChild(repo()).toolCall("read", { path: "app.py" }), undefined);
 	assert.equal(ran(), false);
 });
 
-test("a child with no main session lets the call through without python", async () => {
+test("a child with no main session named lets the call through without python", async () => {
 	const ran = pythonSpy();
-	assert.equal(await loadChild(repo(), undefined).toolCall("bash", { command: "git push" }), undefined);
-	assert.equal(ran(), false);
-});
-
-test("a child whose main session file is broken lets the call through", async () => {
-	const ran = pythonSpy();
-	const { main, child } = sessionFiles();
-	writeFileSync(main, "not json\n");
-	assert.equal(await loadChild(repo(), child).toolCall("bash", { command: "git push" }), undefined);
+	assert.equal(await loadChild(repo()).toolCall("bash", { command: "git push" }), undefined);
 	assert.equal(ran(), false);
 });
 
