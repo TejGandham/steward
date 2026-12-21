@@ -21,6 +21,7 @@ description: The steward delegation edict for pi. When to delegate through the p
 - When you need a script: write it to a file and call `subagent_workflow({ file: "/abs/path/script.js", args })`, using `await runs.run(key, { agent, task })` inside. Scripts get no filesystem; pass data in `args`.
 - A per-child `model` (relaunch, escalation or pass model) goes through a single `subagent` call, a `tasks` item or `runs.run(key, { agent, task, model })`.
 - `subagent_agents({})` shows the loaded profiles; a missing `steward.*` profile means the package is not installed: tell the operator.
+- With codemode on, your tool list has only `subagent` and `subagent_wait` of these tools: call the others from a codemode script. A launch from a script runs in the background, so leave `async` out there and wait with `subagent_wait`.
 - Foreground children run without your pi extensions; background children load them. A child cannot start its own subagents.
 
 ## Routing table (task to profile)

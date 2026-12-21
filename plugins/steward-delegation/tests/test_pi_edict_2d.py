@@ -103,6 +103,16 @@ class PiEdictModelPlanTests(unittest.TestCase):
         self.assertIn("runs.run(key, { agent, task })", call)
         self.assertIn("runs.run(key, { agent, task, model })", call)
 
+    def test_codemode_calls_go_through_a_script(self):
+        # With Pi's codemode active a session declares only `subagent` and `subagent_wait`;
+        # scripts call the other tools, and a launch from a script always runs in the
+        # background (pi-subagents 0.91.0 docs/tool-reference.md, "Core tools").
+        call = _section(self.text, "## How to call")
+        line = next((item for item in call.splitlines() if "codemode" in item), "")
+        self.assertIn("`subagent` and `subagent_wait`", line)
+        self.assertIn("from a codemode script", line)
+        self.assertIn("leave `async` out", line)
+
     def test_no_in_reply_workflow_block(self):
         self.assertNotIn("workflow: true", self.text)
         self.assertNotIn("js workflow", self.text)
