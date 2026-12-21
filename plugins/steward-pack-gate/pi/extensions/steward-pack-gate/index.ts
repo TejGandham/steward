@@ -19,7 +19,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 export const HOOK_SCRIPT = resolve(PLUGIN_ROOT, "hooks", "pack_gate.py");
@@ -28,6 +28,7 @@ export const CHILD_EXTENSION = resolve(dirname(fileURLToPath(import.meta.url)), 
 /**
  * Environment variable that names the main session to its children: the id this file sends to the
  * script. A child started in this process reads it here, and a background child's process inherits it.
+ * One session of a process owns it, from its start to its shutdown: see requireInChildren.
  */
 export const MAIN_SESSION_ENV = "STEWARD_PACK_GATE_PI_MAIN";
 /** Kill time for one hook call. */
@@ -134,15 +135,21 @@ function childSlots(): Map<string, ChildSlot> {
 }
 
 /**
- * Has pi-subagents load child.ts in every local child of this main session. Does nothing without
- * pi-subagents. Throws when pi-subagents is there and the registration fails.
+ * Makes this session the one that answers for the children of this process: it names itself in the
+ * environment (`gateId`, the id this file sends to the script) and has pi-subagents load child.ts in
+ * every local child. Does nothing while another session of this process holds a slot: this file then
+ * runs in a child that lists the extension, or in a second main session, and the children stay with
+ * the first one. Throws when pi-subagents is there and the registration fails.
  */
-async function requireInChildren(pi: ExtensionAPI, session: string): Promise<void> {
+async function requireInChildren(pi: ExtensionAPI, session: string, gateId: string): Promise<void> {
+	const slots = childSlots();
+	if ([...slots.keys()].some((id) => id !== session)) return;
+	// Also without pi-subagents: a pi started from another pi's shell inherits that one's value.
+	process.env[MAIN_SESSION_ENV] = gateId;
 	const tool = pi.getAllTools().find((candidate) => candidate.name === SUBAGENT_TOOL);
 	if (!tool) return;
 	const api = createRequire(join(tool.sourceInfo.baseDir, "package.json")).resolve("pi-subagents/required-child-extensions");
-	const { registerRequiredChildExtensions } = await import(api);
-	const slots = childSlots();
+	const { registerRequiredChildExtensions } = await import(pathToFileURL(api).href);
 	const slot = slots.get(session) ?? { files: new Map() };
 	slots.set(session, slot);
 	slot.files.set(CHILD_ID, CHILD_EXTENSION);
@@ -154,11 +161,15 @@ async function requireInChildren(pi: ExtensionAPI, session: string): Promise<voi
 	});
 }
 
-/** Drops the session's registration. Every steward plugin of a session shuts down with it. */
-function releaseChildren(session: string): void {
+/**
+ * Drops the session's registration and the name it gave in the environment. Every steward plugin of
+ * a session shuts down with it.
+ */
+function releaseChildren(session: string, gateId: string): void {
 	const slots = childSlots();
 	slots.get(session)?.registration?.dispose();
 	slots.delete(session);
+	if (process.env[MAIN_SESSION_ENV] === gateId) delete process.env[MAIN_SESSION_ENV];
 }
 
 /**
@@ -220,9 +231,7 @@ export default function packGate(pi: ExtensionAPI): void {
 			// fail open
 		}
 		try {
-			// Always, also without pi-subagents: a pi started from another pi's shell inherits that one's value.
-			process.env[MAIN_SESSION_ENV] = sessionId(ctx);
-			await requireInChildren(pi, ctx.sessionManager.getSessionId());
+			await requireInChildren(pi, ctx.sessionManager.getSessionId(), sessionId(ctx));
 		} catch (error) {
 			// fail open: the children run unchecked, as they do without this registration
 			if (ctx.hasUI && !warnedChildren) {
@@ -235,7 +244,7 @@ export default function packGate(pi: ExtensionAPI): void {
 
 	pi.on("session_shutdown", (_event, ctx) => {
 		try {
-			releaseChildren(ctx.sessionManager.getSessionId());
+			releaseChildren(ctx.sessionManager.getSessionId(), sessionId(ctx));
 		} catch {
 			// nothing to release
 		}

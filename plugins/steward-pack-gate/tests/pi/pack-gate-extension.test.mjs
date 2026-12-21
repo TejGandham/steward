@@ -58,7 +58,7 @@ function repo(mode = "hard", name = "repo") {
 	return root;
 }
 
-function load(cwd = "/some/project", tools = []) {
+function load(cwd = "/some/project", tools = [], session = "s1") {
 	const handlers = {};
 	const notices = [];
 	const pi = {
@@ -72,7 +72,7 @@ function load(cwd = "/some/project", tools = []) {
 		cwd,
 		hasUI: true,
 		ui: { notify: (msg, level) => notices.push({ msg, level }) },
-		sessionManager: { getSessionId: () => "s1" },
+		sessionManager: { getSessionId: () => session },
 	};
 	const fire = async (name, event) => {
 		let result;
@@ -242,6 +242,24 @@ test("session start names this session for its children, over an inherited name"
 	assert.equal(process.env[MAIN_SESSION_ENV], "pi-s1");
 });
 
+test("a session that starts while a main session is live leaves the children with that one", async () => {
+	const { live, tools } = subagents();
+	const root = repo();
+	await load(root, tools).fire("session_start", start());
+	const second = load(root, tools, "s2");
+	await second.fire("session_start", start());
+	await second.fire("session_shutdown", { type: "session_shutdown", reason: "quit" });
+	assert.equal(process.env[MAIN_SESSION_ENV], "pi-s1");
+	assert.deepEqual([...live.keys()], ["s1"]);
+});
+
+test("session shutdown takes back the name the session gave", async () => {
+	const { fire } = load(repo(), subagents().tools);
+	await fire("session_start", start());
+	await fire("session_shutdown", { type: "session_shutdown", reason: "quit" });
+	assert.equal(process.env[MAIN_SESSION_ENV], undefined);
+});
+
 test("the child handles tool calls only", () => {
 	assert.deepEqual(Object.keys(loadChild("/some/project").handlers), ["tool_call"]);
 });
@@ -320,7 +338,7 @@ test("without pi-subagents nothing is registered and nobody is told", async () =
 	const { fire, notices } = load(repo());
 	await fire("session_start", start());
 	assert.equal(notices.length, 0);
-	assert.equal(globalThis[CHILD_SLOTS], undefined);
+	assert.equal(globalThis[CHILD_SLOTS]?.size ?? 0, 0);
 });
 
 test("a failed registration gives one notice and blocks nothing", async () => {
