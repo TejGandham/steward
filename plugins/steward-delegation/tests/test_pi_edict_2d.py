@@ -3,7 +3,7 @@
 The edict names the generated "Model plan" block, limits per-call
 `model` to three cases, adds the judgment-floor inline case and the
 seven guardrails, and calls subagents only in shapes pi-subagents
-0.77.0 accepts from a main session (no in-reply workflow block).
+0.91.0 accepts from a main session (no in-reply workflow block).
 """
 
 import re
@@ -73,9 +73,25 @@ class PiEdictModelPlanTests(unittest.TestCase):
         self.assertIn("steward.deep-reasoner", joined)
         self.assertIn("never a model the block does not name", joined)
 
-    def test_parallel_workflow_shape(self):
+    def test_parallel_children_go_in_tasks(self):
         call = _section(self.text, "## How to call")
-        self.assertIn('subagent({ workflow: "parallel", args: { tasks: [{ agent, task }, ...] } })', call)
+        self.assertIn("subagent({ tasks: [{ agent, task }, ...] })", call)
+
+    def test_no_call_that_pi_subagents_refuses(self):
+        # pi-subagents 0.91.0 refuses `workflow`, `args` and `action` on `subagent`
+        # (src/extension/core-tools.js, ACTION_REFUSAL and WORKFLOW_REFUSAL) and has no loader tool.
+        call = _section(self.text, "## How to call")
+        for removed in ("subagents_enable", "action:", "subagent({ workflow", "args: { tasks"):
+            self.assertNotIn(removed, call)
+        self.assertIn("subagent_agents({})", call)
+
+    def test_no_claim_the_tool_reference_contradicts(self):
+        # A `tasks` item takes `cwd` and `model`, and `subagent_workflow({})` runs a reply block
+        # (docs/tool-reference.md, `subagent` and `subagent_workflow`).
+        call = _section(self.text, "## How to call")
+        self.assertNotIn("only `agent` and `task`", call)
+        self.assertNotIn("cannot see reply text", call)
+        self.assertIn("a `tasks` item", call)
 
     def test_sequential_dependent_steps(self):
         call = _section(self.text, "## How to call")
@@ -83,7 +99,7 @@ class PiEdictModelPlanTests(unittest.TestCase):
 
     def test_script_file_form(self):
         call = _section(self.text, "## How to call")
-        self.assertIn('subagent({ workflow: "/abs/path/script.js", args })', call)
+        self.assertIn('subagent_workflow({ file: "/abs/path/script.js", args })', call)
         self.assertIn("runs.run(key, { agent, task })", call)
         self.assertIn("runs.run(key, { agent, task, model })", call)
 
