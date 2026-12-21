@@ -599,9 +599,17 @@ test("a launch on a machine logs the session directory as cwd and names the mach
 	await fire("tool_result", result({ agent: "steward.mechanic", task: SECRET, async: true, options: { machine: "gpu1" }, cwd: "/remote/dir" }, { mode: "single", runId: "R3", asyncId: "R3", results: [] }));
 	emit("subagent:async-started", { id: "R3", mode: "single", cwd: "/remote/dir" });
 	emit("subagent:async-complete", { id: "R3", runId: "R3", mode: "single", success: true, cwd: "/remote/dir", results: [{ agent: "steward.mechanic", success: true }] });
+	// The option holds for every child of a workflow, in the foreground and in the background.
+	emit("subagent:async-started", { id: "m1", mode: "single", parentWorkflowRunId: "R4", cwd: "/remote/dir" });
+	await fire("tool_result", result({ async: false, tasks: [{ agent: "steward.mechanic", task: SECRET }], options: { machine: "gpu1" }, cwd: "/remote/dir" },
+		foregroundTasks("R4", [{ childId: "task-1", state: "completed", runId: "m1" }])));
+	await fire("tool_result", result({ tasks: [{ agent: "steward.mechanic", task: SECRET }], options: { machine: "gpu1" }, cwd: "/remote/dir" }, { mode: "workflow", runId: "R5", asyncId: "R5", results: [] }));
+	emit("subagent:async-complete", { id: "R5", runId: "R5", agent: "workflow", mode: "workflow", success: true, cwd: "/remote/dir", results: [], workflowChildren: foregroundTasks("R5", [{ childId: "task-1", state: "completed", runId: "m2" }]).workflowChildren });
 	const project = join(tmp, "project");
 	assert.deepEqual(logLines().map((l) => [l.cwd, l.remote]), [
 		[project, "build_box"],
+		[project, "gpu1"],
+		[project, "gpu1"],
 		[project, "gpu1"],
 	]);
 });

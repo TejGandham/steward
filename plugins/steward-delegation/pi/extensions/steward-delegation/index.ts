@@ -721,7 +721,7 @@ function register(
 	// outputs or file contents; every step fails open.
 	let session: { id?: string; cwd?: string } = {};
 	type LaunchRecord = { modelParam?: string; kind: string; at: number; cwd?: string; remote: string | null };
-	// Launch-time record of an async or detached run: its kind uses the relaunch and escalation
+	// Launch-time record of a background run: its kind uses the relaunch and escalation
 	// strings current at launch. In memory only, so a completion after /reload logs as plain.
 	const asyncLaunches = new Map<string, LaunchRecord>();
 	const started = new Map<string, number>();
@@ -855,7 +855,7 @@ function register(
 	 * `options.chain`, a script or a named workflow. A foreground workflow names its children in the
 	 * tool result and a background one in its completion, in the same shape.
 	 */
-	function logWorkflowChildren(id: string, children: unknown[], rows: unknown[], runCwd: string | undefined): void {
+	function logWorkflowChildren(id: string, children: unknown[], rows: unknown[], place: { cwd?: string; remote: string | null }): void {
 		const now = Date.now();
 		const byRun = new Map(rows.filter((r): r is Record<string, any> => isObject(r) && typeof r.runId === "string").map((r) => [r.runId, r]));
 		for (const child of children) {
@@ -878,8 +878,9 @@ function register(
 				durationMs: finiteMs(row?.durationMs, start !== undefined ? (end ?? now) - start : undefined),
 				mode: "workflow-child",
 				// A child reports its own directory on `subagent:async-started`; without that it
-				// ran in the workflow's.
-				cwd: (childId ? startedCwd.get(childId) : undefined) ?? runCwd,
+				// ran in the workflow's. On another machine both are directories there.
+				cwd: place.remote ? session.cwd : ((childId ? startedCwd.get(childId) : undefined) ?? place.cwd),
+				remote: place.remote,
 			});
 		}
 	}
@@ -897,7 +898,7 @@ function register(
 			const rows = Array.isArray(details.results) ? details.results : [];
 			const children = details.workflowChildren?.children;
 			if (Array.isArray(children)) {
-				logWorkflowChildren(String(details.runId ?? event.toolCallId), children, rows, placeOf(input).cwd);
+				logWorkflowChildren(String(details.runId ?? event.toolCallId), children, rows, placeOf(input));
 				return;
 			}
 			if (rows.length > 0) {
@@ -983,7 +984,7 @@ function register(
 			const rows: Record<string, any>[] = Array.isArray(d.results) ? d.results.filter((r: unknown) => r && typeof r === "object") : [];
 			const children = d.workflowChildren?.children;
 			if (d.mode === "workflow" || Array.isArray(children)) {
-				logWorkflowChildren(id, Array.isArray(children) ? children : [], rows, runCwd);
+				logWorkflowChildren(id, Array.isArray(children) ? children : [], rows, { cwd: runCwd, remote: asyncLaunches.get(id)?.remote ?? null });
 				return;
 			}
 			const launch = asyncLaunches.get(id);
