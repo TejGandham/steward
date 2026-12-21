@@ -124,6 +124,38 @@ class LeaseTokenTests(base.ApplyTestCase):
         self.assertEqual(self.settings_path.read_bytes(), before)
         self.assertFalse(Path(str(self.settings_path) + ".lock").exists())
 
+    def test_lease_taken_after_the_first_read_is_left_in_place(self):
+        """PS/src/shared/file-lease.js:84-87: the dead owner may have released
+        and another call taken the path, so the owner is read again before the
+        lease is moved aside."""
+        self.user_plan(base.PLAN)
+        self.user_settings({})
+        proc = subprocess.Popen([sys.executable, "-c", "pass"])
+        proc.wait()
+        lease = Path(os.path.realpath(self.settings_path) + ".write-lock")
+        lease.mkdir()
+        host = socket.gethostname()
+        live = {"token": "live-token", "pid": os.getpid(), "hostname": host,
+                "processStart": mpa._proc_start(os.getpid())}
+        (lease / "owner.json").write_text(json.dumps({"token": "dead-token", "pid": proc.pid, "hostname": host}))
+        real = mpa._dead_owner
+
+        def dead_owner(owner: dict) -> bool:
+            verdict = real(owner)
+            # A live holder takes the path right after the dead owner was read.
+            (lease / "owner.json").write_text(json.dumps(live))
+            return verdict
+
+        mpa._dead_owner = dead_owner
+        try:
+            with self.assertRaises(mpa.Refused) as caught:
+                self.apply(lock_wait=0.05)
+        finally:
+            mpa._dead_owner = real
+        self.assertIn("another process holds", str(caught.exception))
+        self.assertEqual(json.loads((lease / "owner.json").read_text())["token"], "live-token")
+        self.assertEqual(list(lease.parent.glob("*.retired-*")), [])
+
 
 class FirstRenameFailureTests(base.ApplyTestCase):
     def test_backups_are_removed(self):

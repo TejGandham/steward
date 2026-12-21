@@ -580,6 +580,10 @@ class _Locks:
         previous = _read_owner(path)
         if previous is None or not _dead_owner(previous):
             return False
+        # PS/src/shared/file-lease.js:84-87: the owner may have released and
+        # exited after the read, and another call taken the path.
+        if (_read_owner(path) or {}).get("token") != previous["token"]:
+            return False
         retired = "%s.retired-%s" % (path, previous["token"])
         try:
             os.rename(path, retired)
