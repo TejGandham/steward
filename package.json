@@ -22,13 +22,15 @@
   "pi": {
     "extensions": [
       "./plugins/steward-delegation/pi/extensions/steward-delegation/index.ts",
-      "./plugins/steward-prose-gate/pi/extensions/steward-prose-gate/index.ts"
+      "./plugins/steward-prose-gate/pi/extensions/steward-prose-gate/index.ts",
+      "./plugins/steward-pack-gate/pi/extensions/steward-pack-gate/index.ts"
     ],
     "skills": [
       "./plugins/steward-delegation/pi/skills",
       "./plugins/development-dojo/skills",
       "./plugins/steward-doc-gardner/skills",
-      "./plugins/steward-kaizen/skills"
+      "./plugins/steward-kaizen/skills",
+      "./plugins/steward-pack-gate/skills"
     ],
     "subagents": {
       "agents": [

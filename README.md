@@ -23,7 +23,7 @@ This repo is where the plugins are built. You install them from the Engen-Tech m
 - **[steward-prose-gate](plugins/steward-prose-gate/README.md)**: sends back replies, and denies PR commands, whose text reads like AI-generated writing.
 - **[steward-delegation](plugins/steward-delegation/README.md)**: the delegation edict, seven pinned subagent profiles chosen by how hard the task is, and a gate that checks long runs of direct edits on the main thread.
 - **[steward-orchestration](plugins/steward-orchestration/README.md)**: primary and secondary session roles for initiatives that span several sessions. Claude Code only.
-- **[steward-pack-gate](plugins/steward-pack-gate/README.md)**: makes sure that changed files are reviewed against the stack packs your repo names, before the agent finishes or runs a command such as a push. A repo switches it on with a file. Claude Code and Codex only.
+- **[steward-pack-gate](plugins/steward-pack-gate/README.md)**: makes sure that changed files are reviewed against the stack packs your repo names, before the agent finishes or runs a command such as a push. A repo switches it on with a file.
 - **[development-dojo](plugins/development-dojo/README.md)**: stack packs, which are short rule sets with a review checklist, for Python, FastAPI, Go naming, Vue, and writing less code. Skills only.
 - **[steward-kaizen](plugins/steward-kaizen/README.md)**: improves your repo's own stack packs from the overrides that keep coming back, or from a lesson you give it. It adds rules, and only proposes to change or loosen one.
 - **[steward-doc-gardner](plugins/steward-doc-gardner/README.md)**: corrects docs that no longer match the code. It leaves dated notes, plans, decisions and changelogs as they are.
@@ -38,7 +38,7 @@ No plugin declares a dependency on another, so you install each one yourself. Pi
 |-|-|
 | Plain prose only | plainlanguage, steward-prose-gate |
 | Delegation | plainlanguage, steward-delegation; add steward-prose-gate to enforce the prose half of the edict |
-| Rules for writing and reviewing code | development-dojo; add steward-delegation so that the agent and its subagents are told to use it, and steward-pack-gate to make the review certain (Claude Code, Codex) |
+| Rules for writing and reviewing code | development-dojo; add steward-delegation so that the agent and its subagents are told to use it, and steward-pack-gate to make the review certain |
 | Stack packs that improve with use | steward-kaizen, in a repo that has its own packs |
 | Docs that match the code | steward-doc-gardner |
 | Orchestration (Claude Code) | plainlanguage, steward-prose-gate, steward-delegation, steward-orchestration |
@@ -73,11 +73,12 @@ copilot plugin install plainlanguage@engen-tech
 copilot plugin install steward-prose-gate@engen-tech
 copilot plugin install steward-delegation@engen-tech
 copilot plugin install development-dojo@engen-tech
+copilot plugin install steward-pack-gate@engen-tech
 copilot plugin install steward-kaizen@engen-tech
 copilot plugin install steward-doc-gardner@engen-tech
 ```
 
-Close running Copilot sessions before you install, remove or replace a plugin. A running session keeps the hooks of a deleted plugin folder, and Copilot then denies every edit and shell command in it. Copilot lists steward-orchestration too, because it reads the same catalog, but nothing in it runs on Copilot. steward-pack-gate does not support Copilot yet. Do not install either one there.
+Close running Copilot sessions before you install, remove or replace a plugin. A running session keeps the hooks of a deleted plugin folder, and Copilot then denies every edit and shell command in it. Copilot lists steward-orchestration too, because it reads the same catalog, but nothing in it runs on Copilot. Do not install it there.
 
 ### Codex
 

@@ -59,6 +59,7 @@ PI_MODES = {
         ("prose_gate_hook.py", "pr-gate", '{"command": "ls"}', 0),
         ("prose_gate_hook.py", "prose-gate", '{"text": "Done."}', 0),
     ),
+    "steward-pack-gate": tuple(("pack_gate.py", mode, "{}", 0) for mode in ("session-start", "pre-tool", "stop")),
 }
 MINIMAL_PAYLOAD = {
     "session_id": "layout-test",
@@ -259,9 +260,9 @@ class CopiedAloneTests(unittest.TestCase):
         ran = self._check("steward-prose-gate")
         self.assertEqual({h for h, *_ in ran}, {"claude", "codex", "copilot", "pi"})
 
-    def test_pack_gate_copied_alone(self):
+    def test_pack_gate_copied_alone(self) -> None:
         ran = self._check("steward-pack-gate")
-        self.assertEqual({h for h, *_ in ran}, {"claude", "codex"})
+        self.assertEqual({h for h, *_ in ran}, {"claude", "codex", "copilot", "pi"})
 
     def test_every_other_plugin_ships_no_hooks(self):
         covered = {"steward-delegation", "steward-orchestration", "steward-prose-gate",
