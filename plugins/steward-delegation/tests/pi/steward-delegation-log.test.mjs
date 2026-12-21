@@ -296,14 +296,28 @@ test("a foreground tasks launch logs one line for each child", async () => {
 	assert.doesNotMatch(readFileSync(logPath(), "utf8"), new RegExp(`${SECRET}|${OUTPUT}`));
 });
 
-test("a foreground workflow leaves an unfinished child to the completion, and no child is logged twice", async () => {
+// A child's state in `workflowChildren` (pi-subagents 0.91.0 src/workflows/workflow-child-summary.js):
+// completed, failed and rejected are outcomes; pending, running, detached, paused and stopped are not.
+test("a workflow child without an outcome is not logged, in the foreground or the background", async () => {
 	const { fire, emit } = load();
 	await fire("session_start", { type: "session_start", reason: "startup" });
-	const children = (second) => [{ childId: "a", state: "completed", runId: "g1" }, { childId: "b", state: second, runId: "g2" }];
-	await fire("tool_result", result({ file: "/w.js", async: false }, foregroundTasks("W9", children("detached")), { toolName: "subagent_workflow" }));
-	assert.deepEqual(logLines().map((l) => l.runId), ["g1"]);
-	emit("subagent:async-complete", { id: "W9", runId: "W9", agent: "workflow", mode: "workflow", success: true, results: [], workflowChildren: { children: foregroundTasks("W9", children("failed")).workflowChildren.children } });
-	assert.deepEqual(logLines().map((l) => [l.runId, l.status]), [["g1", "ok"], ["g2", "error"]]);
+	const states = ["completed", "failed", "rejected", "pending", "running", "detached", "paused", "stopped"];
+	const children = (run) => states.map((state, i) => ({ childId: `k${i}`, state, runId: `${run}${i}` }));
+	await fire("tool_result", result({ file: "/w.js", async: false }, foregroundTasks("W9", children("g")), { toolName: "subagent_workflow" }));
+	assert.deepEqual(logLines().map((l) => [l.runId, l.status]), [["g0", "ok"], ["g1", "error"], ["g2", "error"]]);
+	emit("subagent:async-complete", { id: "B9", runId: "B9", agent: "workflow", mode: "workflow", success: false, results: [], workflowChildren: foregroundTasks("B9", children("h")).workflowChildren });
+	assert.deepEqual(logLines().slice(3).map((l) => [l.runId, l.status]), [["h0", "ok"], ["h1", "error"], ["h2", "error"]]);
+});
+
+// A script can start a child with `async: true`: the workflow's result names it as running, and
+// its own completion arrives later (pi-subagents 0.91.0 docs/workflows.md).
+test("an async child of a foreground workflow is logged once, by its own completion", async () => {
+	const { fire, emit } = load();
+	await fire("session_start", { type: "session_start", reason: "startup" });
+	await fire("tool_result", result({ file: "/w.js", async: false }, foregroundTasks("W8", [{ childId: "bg", state: "running", runId: "a1" }]), { toolName: "subagent_workflow" }));
+	assert.equal(logLines().length, 0);
+	emit("subagent:async-complete", { id: "a1", runId: "a1", agent: "steward.mechanic", mode: "single", success: true, results: [{ agent: "steward.mechanic", success: true, model: "anthropic/claude-haiku-5-5:low" }] });
+	assert.deepEqual(logLines().map((l) => [l.runId, l.status, l.mode]), [["a1", "ok", "async"]]);
 });
 
 test("non-steward agents and management calls are not logged", async () => {
@@ -401,24 +415,19 @@ test("a failed sync row is classified from its error field, never from the child
 	assert.deepEqual(logLines().map((l) => [l.status, l.errorClass]), [["error", "other"], ["error", "provider"]]);
 });
 
-test("detached and interrupted rows are not logged; the later completion is logged once with launch-time kind", async () => {
-	writePlan();
-	const { fire, emit } = load();
+// pi-subagents 0.91.0 reports the end of a detached foreground run on `subagent:foreground-complete`
+// (src/runs/foreground/subagent-executor.js:679), which names no model; a paused run goes on as a
+// new run through `subagent_resume`.
+test("detached, interrupted and stopped rows are not logged; a stop with an error is", async () => {
+	const { fire } = load();
 	await fire("session_start", { type: "session_start", reason: "startup" });
-	const strings = launchStrings();
-	const input = { agent: "steward.mechanic", task: SECRET, model: strings.relaunch };
+	const input = { agent: "steward.mechanic", task: SECRET, async: false };
 	await fire("tool_result", result(input, { mode: "single", runId: "D1", results: [syncRow({ exitCode: -2, detached: true, detachedReason: "user request" })] }, { text: "Detached at user request: steward.mechanic." }));
 	await fire("tool_result", result(input, { mode: "single", runId: "I1", results: [syncRow({ interrupted: true })] }, { text: "Run paused after interrupt (steward.mechanic)." }));
 	await fire("tool_result", result(input, { mode: "single", runId: "S1", results: [syncRow({ exitCode: 1, stopped: true })] }, { text: "stopped" }));
 	assert.equal(logLines().length, 0);
-	emit("subagent:async-complete", { id: "D1", runId: "D1", agent: "steward.mechanic", mode: "single", success: true, results: [{ agent: "steward.mechanic", success: true, model: "anthropic/claude-haiku-5-5:low" }] });
-	emit("subagent:async-complete", { id: "D1", runId: "D1", agent: "steward.mechanic", mode: "single", success: true, results: [{ agent: "steward.mechanic", success: true }] });
-	const lines = logLines();
-	assert.equal(lines.length, 1);
-	assert.deepEqual([lines[0].runId, lines[0].status, lines[0].mode, lines[0].kind, lines[0].modelParam], ["D1", "ok", "async", "relaunch", strings.relaunch]);
-	// a stopped row with an error is a real outcome and is logged
 	await fire("tool_result", result(input, { mode: "single", runId: "S2", results: [syncRow({ exitCode: 1, stopped: true, error: "Subagent stopped by user." })] }, { isError: true }));
-	assert.equal(logLines().length, 2);
+	assert.deepEqual(logLines().map((l) => [l.runId, l.status]), [["S2", "error"]]);
 });
 
 test("async kind is decided at launch, not at completion", async () => {
@@ -432,19 +441,6 @@ test("async kind is decided at launch, not at completion", async () => {
 	await fire("session_start", { type: "session_start", reason: "reload" });
 	emit("subagent:async-complete", { id: "K1", runId: "K1", agent: "steward.mechanic", mode: "single", success: true, results: [{ agent: "steward.mechanic", success: true }] });
 	assert.equal(logLines()[0].kind, "escalation");
-});
-
-// With `workflow-scripts` in pi-subagents' `disabledFeatures`, `tasks` and `options.chain` run
-// without a workflow and their rows are numbered in launch order (docs/configuration.md,
-// "Chain and tasks without workflow scripts").
-test("without workflow scripts, tasks and options.chain launches are logged row by row", async () => {
-	const { fire } = load();
-	await fire("session_start", { type: "session_start", reason: "startup" });
-	await fire("tool_result", result({ tasks: [{ agent: "steward.mechanic", task: SECRET }, { agent: "steward.mechanic", task: SECRET, model: "other/model" }] },
-		{ mode: "parallel", runId: "P1", results: [syncRow({ index: 0 }), syncRow({ index: 1 })] }));
-	await fire("tool_result", result({ options: { chain: [{ agent: "steward.mechanic", task: SECRET, model: "other/model" }] } },
-		{ mode: "chain", runId: "C1", results: [syncRow({ index: 0 })] }));
-	assert.deepEqual(logLines().map((l) => [l.runId, l.kind]), [["P1", "plain"], ["P1", "operator"], ["C1", "operator"]]);
 });
 
 test("the log directory is 0700 and the file 0600, tightened when looser", async () => {
@@ -509,18 +505,6 @@ test("a sync launch with an absolute or relative cwd logs the launch directory",
 		[join(tmp, "project", "sub", "dir"), join(tmp, "project")],
 		[join(tmp, "other"), join(tmp, "project")],
 	]);
-});
-
-test("without workflow scripts, per-item cwd in tasks and options.chain resolves against the top-level cwd", async () => {
-	const { fire } = load();
-	await fire("session_start", { type: "session_start", reason: "startup" });
-	await fire("tool_result", result(
-		{ cwd: "/srv", tasks: [{ agent: "steward.mechanic", task: SECRET, cwd: "a" }, { agent: "steward.mechanic", task: SECRET }, { agent: "steward.mechanic", task: SECRET, cwd: "/opt/x" }] },
-		{ mode: "parallel", runId: "cw5", results: [syncRow({ index: 0 }), syncRow({ index: 1 }), syncRow({ index: 2 })] }));
-	await fire("tool_result", result(
-		{ options: { chain: [{ agent: "steward.mechanic", task: SECRET, cwd: "c" }] } },
-		{ mode: "chain", runId: "cw6", results: [syncRow({ index: 0 })] }));
-	assert.deepEqual(logLines().map((l) => l.cwd), ["/srv/a", "/srv", "/opt/x", join(tmp, "project", "c")]);
 });
 
 test("an async launch takes the cwd pi-subagents reports, else the launch input", async () => {
@@ -594,49 +578,6 @@ test("a rejected launch logs its launch cwd", async () => {
 	const [line] = logLines();
 	assert.equal(line.cwd, "/nowhere");
 	assert.equal(line.sessionCwd, join(tmp, "project"));
-});
-
-// Review fixes: async per-item cwd, chain parallel groups, cleaned cwd fields, remote launches.
-test("without workflow scripts, an async tasks run logs each row's own item cwd over the run-level cwd", async () => {
-	const { fire, emit } = load();
-	await fire("session_start", { type: "session_start", reason: "startup" });
-	const mech = (over = {}) => ({ agent: "steward.mechanic", task: SECRET, ...over });
-	await fire("tool_result", result(
-		{ async: true, cwd: "/srv", tasks: [mech({ cwd: "a", model: "x/one" }), mech(), mech({ cwd: "/opt/x" })] },
-		{ mode: "parallel", runId: "P1", asyncId: "P1", results: [] }));
-	// pi-subagents reports only the top-level runner directory for the whole run
-	emit("subagent:async-started", { id: "P1", mode: "parallel", cwd: "/srv/real" });
-	emit("subagent:async-complete", { id: "P1", runId: "P1", mode: "parallel", success: true, results: [
-		{ agent: "steward.mechanic", success: true, index: 0 },
-		{ agent: "steward.mechanic", success: true, index: 1 },
-		{ agent: "steward.mechanic", success: true, index: 2 },
-	] });
-	// a single async launch keeps the reported run directory
-	await fire("tool_result", result({ agent: "steward.mechanic", task: SECRET, async: true, cwd: "/tmp" }, { mode: "single", runId: "P2", asyncId: "P2", results: [] }));
-	emit("subagent:async-started", { id: "P2", mode: "single", cwd: "/tmp/real" });
-	emit("subagent:async-complete", { id: "P2", runId: "P2", mode: "single", success: true, results: [{ agent: "steward.mechanic", success: true }] });
-	assert.deepEqual(logLines().map((l) => [l.cwd, l.modelParam]), [
-		["/srv/real/a", "x/one"],
-		["/srv/real", null],
-		["/opt/x", null],
-		["/tmp/real", null],
-	]);
-});
-
-test("without workflow scripts, a chain with a parallel group indexes its flattened steps for cwd and model", async () => {
-	const { fire, emit } = load();
-	await fire("session_start", { type: "session_start", reason: "startup" });
-	const mech = (over = {}) => ({ agent: "steward.mechanic", task: SECRET, ...over });
-	const chain = [
-		mech({ cwd: "/a", model: "x/one" }),
-		{ parallel: [mech({ cwd: "/b", model: "x/two" }), mech({ cwd: "/c" })] },
-		mech({ cwd: "/d", model: "x/four" }),
-	];
-	await fire("tool_result", result({ options: { chain } }, { mode: "chain", runId: "G1", results: [0, 1, 2, 3].map((index) => syncRow({ index })) }));
-	await fire("tool_result", result({ options: { chain }, async: true }, { mode: "chain", runId: "G2", asyncId: "G2", results: [] }));
-	emit("subagent:async-complete", { id: "G2", runId: "G2", mode: "chain", success: true, results: [0, 1, 2, 3].map((index) => ({ agent: "steward.mechanic", success: true, index })) });
-	const expected = [["/a", "x/one"], ["/b", "x/two"], ["/c", null], ["/d", "x/four"]];
-	assert.deepEqual(logLines().map((l) => [l.cwd, l.modelParam]), [...expected, ...expected]);
 });
 
 test("cwd and sessionCwd are capped at 4096 characters with control characters stripped", async () => {

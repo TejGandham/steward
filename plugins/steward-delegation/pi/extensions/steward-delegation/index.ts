@@ -53,8 +53,11 @@ const WORKFLOW_TOOL = "subagent_workflow";
 const RESUME_TOOL = "subagent_resume";
 /** The call pi-subagents makes to offer one workflow child before it starts (docs/workflows.md). */
 const CHILD_OFFER_TOOL = "subagent_launch";
-/** Workflow child states that are not an outcome yet (`src/workflows/workflow-child-summary.js`). */
-const UNFINISHED_CHILD = new Set(["detached", "paused", "stopped"]);
+/**
+ * Workflow child states that are an outcome (`src/workflows/workflow-child-summary.js`). A child
+ * that is pending, running, detached, paused or stopped has none.
+ */
+const FINISHED_CHILD = new Set(["completed", "failed", "rejected"]);
 /** System prompt section name; pi renders it as <steward>...</steward>. */
 const SECTION = "steward";
 const EDICT_MESSAGE_TYPE = "steward-edict";
@@ -717,9 +720,7 @@ function register(
 	// workflow's children finish inside the workflow's completion. Never logs task text,
 	// outputs or file contents; every step fails open.
 	let session: { id?: string; cwd?: string } = {};
-	/** Where one launch item runs: `ownCwd` is the item's own `cwd`, `remote` its cleaned machine name. */
-	type ItemPlace = { cwd?: string; ownCwd?: string; remote: string | null; modelParam?: string; kind: string };
-	type LaunchRecord = { modelParam?: string; kind: string; at: number; cwd?: string; remote: string | null; items?: ItemPlace[] };
+	type LaunchRecord = { modelParam?: string; kind: string; at: number; cwd?: string; remote: string | null };
 	// Launch-time record of an async or detached run: its kind uses the relaunch and escalation
 	// strings current at launch. In memory only, so a completion after /reload logs as plain.
 	const asyncLaunches = new Map<string, LaunchRecord>();
@@ -743,58 +744,33 @@ function register(
 	}
 
 	/**
-	 * Where a launch runs by its input: the top-level `cwd` against the session directory, then a
-	 * per-item `cwd` against that, as pi-subagents 0.91.0 resolves them (src/shared/utils.js:113,
-	 * src/runs/shared/child-launch-plan.js:70). Undefined when nothing anchors a relative path.
+	 * Where a launch runs by its input: its `cwd` against the session directory, as pi-subagents
+	 * 0.91.0 resolves it (src/shared/utils.js:113). Undefined when nothing anchors a relative path.
 	 */
-	function inputCwd(input: Record<string, any>, item?: Record<string, any>): string | undefined {
-		let dir = session.cwd;
-		for (const value of [input?.cwd, item?.cwd]) {
-			if (typeof value !== "string" || !value) continue;
-			if (isAbsolute(value)) dir = resolve(value);
-			else if (dir !== undefined) dir = resolve(dir, value);
-			else return undefined;
-		}
-		return dir;
+	function inputCwd(input: Record<string, any>): string | undefined {
+		const value = input?.cwd;
+		if (typeof value !== "string" || !value) return session.cwd;
+		if (isAbsolute(value)) return resolve(value);
+		return session.cwd !== undefined ? resolve(session.cwd, value) : undefined;
 	}
 
 	const isObject = (v: unknown): v is Record<string, any> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 
 	/**
-	 * The launch's items in the order pi-subagents numbers its result rows when it runs them
-	 * without a workflow (`workflow-scripts` disabled, docs/configuration.md "Chain and tasks
-	 * without workflow scripts"): `tasks` as given, or `options.chain` with each parallel group's
-	 * tasks in place. Undefined for a single launch.
-	 */
-	function flatItems(input: Record<string, any>): (Record<string, any> | undefined)[] | undefined {
-		const steps = Array.isArray(input.tasks) ? input.tasks : input.options?.chain;
-		if (!Array.isArray(steps)) return undefined;
-		return steps
-			.flatMap((step: unknown) => (isObject(step) && Array.isArray(step.parallel) ? step.parallel : [step]))
-			.map((item: unknown) => (isObject(item) ? item : undefined));
-	}
-
-	/**
-	 * Where a launch item runs. With `options.machine` the `cwd` is the directory on that machine
+	 * Where a launch runs. With `options.machine` the `cwd` is the directory on that machine
 	 * (pi-subagents 0.91.0 docs/tool-reference.md, `cwd`), so the local directory logged is the
 	 * session's and `remote` names the machine.
 	 */
-	function placeOf(input: Record<string, any>, item?: Record<string, any>): { cwd?: string; ownCwd?: string; remote: string | null } {
+	function placeOf(input: Record<string, any>): { cwd?: string; remote: string | null } {
 		const machine = input.options?.machine;
 		if (typeof machine === "string" && machine) return { cwd: session.cwd, remote: cleanLogField(machine) };
-		const own = typeof item?.cwd === "string" && item.cwd ? item.cwd : undefined;
-		return { cwd: inputCwd(input, item), ownCwd: own, remote: null };
+		return { cwd: inputCwd(input), remote: null };
 	}
 
-	/** The launch-time record of an async or detached run, one entry per item for tasks and chains. */
+	/** The launch-time record of a background run. */
 	function launchRecord(input: Record<string, any>, modelParam: string | undefined, agent: unknown): LaunchRecord {
-		const items = flatItems(input)?.map((item) => {
-			const param = typeof item?.model === "string" && item.model ? item.model : modelParam;
-			return { ...placeOf(input, item), modelParam: param, kind: classifyKind(typeof item?.agent === "string" ? item.agent : "", param, launchStrings) };
-		});
-		const place = placeOf(input);
 		const name = typeof agent === "string" ? agent : "";
-		return { modelParam, kind: classifyKind(name, modelParam, launchStrings), at: Date.now(), cwd: place.cwd, remote: place.remote, items };
+		return { modelParam, kind: classifyKind(name, modelParam, launchStrings), at: Date.now(), ...placeOf(input) };
 	}
 
 	function remember<V>(map: Map<string, V> | Set<string>, key: string, value?: V): void {
@@ -875,15 +851,15 @@ function register(
 	}
 
 	/**
-	 * One line for each child of a workflow: parallel `tasks`, a script or a named workflow. A
-	 * foreground workflow names its children in the tool result and a background one in its
-	 * completion, in the same shape, so a child reported by both is logged once.
+	 * One line for each child of a workflow that has an outcome: parallel `tasks`, steps in
+	 * `options.chain`, a script or a named workflow. A foreground workflow names its children in the
+	 * tool result and a background one in its completion, in the same shape.
 	 */
 	function logWorkflowChildren(id: string, children: unknown[], rows: unknown[], runCwd: string | undefined): void {
 		const now = Date.now();
 		const byRun = new Map(rows.filter((r): r is Record<string, any> => isObject(r) && typeof r.runId === "string").map((r) => [r.runId, r]));
 		for (const child of children) {
-			if (!isObject(child)) continue;
+			if (!isObject(child) || !FINISHED_CHILD.has(child.state)) continue;
 			const childId = typeof child.runId === "string" ? child.runId : undefined;
 			const row = childId ? byRun.get(childId) : undefined;
 			const offer = childOffers.get(`${id}:${child.childId}`);
@@ -921,37 +897,27 @@ function register(
 			const rows = Array.isArray(details.results) ? details.results : [];
 			const children = details.workflowChildren?.children;
 			if (Array.isArray(children)) {
-				// A child that is not finished is logged by the workflow's completion.
-				const finished = children.filter((child) => !UNFINISHED_CHILD.has(child?.state));
-				logWorkflowChildren(String(details.runId ?? event.toolCallId), finished, rows, placeOf(input).cwd);
+				logWorkflowChildren(String(details.runId ?? event.toolCallId), children, rows, placeOf(input).cwd);
 				return;
 			}
-			const steps = flatItems(input);
 			if (rows.length > 0) {
+				// Sync results carry no cwd (pi-subagents 0.91.0 SingleResult, src/shared/types.d.ts:1167).
+				const { cwd, remote } = placeOf(input);
 				rows.forEach((row: Record<string, any>, i: number) => {
 					if (!row || typeof row !== "object") return;
 					const index = Number.isInteger(row.index) ? row.index : i;
-					const task = steps ? steps[index] : undefined;
-					const param = typeof task?.model === "string" && task.model ? task.model : modelParam;
-					// Sync results carry no cwd (pi-subagents 0.91.0 SingleResult, src/shared/types.d.ts:1167).
-					const { cwd, remote } = placeOf(input, task);
-					// Not finished: a detached child keeps running and an interrupted one waits for
-					// the next action (pi-subagents 0.91.0 src/runs/foreground/execution.js:524,1401,
-					// subagent-executor.js:4544-4546); a stop without an error is the same. The real
-					// outcome arrives later under the same run id, so keep the launch-time record.
-					if (row.detached || row.interrupted || (row.stopped && !row.error)) {
-						const runId = typeof details.runId === "string" ? details.runId : undefined;
-						if (runId && !asyncLaunches.has(runId)) {
-							remember(asyncLaunches, runId, launchRecord(input, modelParam, row.agent));
-						}
-						return;
-					}
+					// No outcome: a detached child keeps running and an interrupted one waits for the
+					// next action (pi-subagents 0.91.0 src/runs/foreground/execution.js:524,1401,
+					// subagent-executor.js:4544-4546); a stop without an error is the same. A detached
+					// run ends on `subagent:foreground-complete` (subagent-executor.js:679), which names
+					// no model, and a paused one goes on as a new run through `subagent_resume`.
+					if (row.detached || row.interrupted || (row.stopped && !row.error)) return;
 					const ok = row.exitCode === 0 && !row.error && event.isError !== true;
 					writeLaunch({
 						key: `${details.runId ?? event.toolCallId}:${index}`,
 						agent: row.agent,
 						runId: details.runId,
-						modelParam: param,
+						modelParam,
 						model: row.model,
 						thinking: row.thinking,
 						ok,
@@ -1026,26 +992,20 @@ function register(
 			list.forEach((row, i) => {
 				const ok = row.success !== false && d.success !== false && !row.error;
 				const index = Number.isInteger(row.index) ? row.index : i;
-				// The reported run directory is the top-level one only (async-execution.js:1524); an
-				// item with its own cwd resolves that against it (child-launch-plan.js:70).
-				const item = launch?.items?.[index];
-				const remote = item ? item.remote : (launch?.remote ?? null);
-				let cwd = runCwd;
-				if (remote) cwd = session.cwd;
-				else if (item?.ownCwd) cwd = isAbsolute(item.ownCwd) ? resolve(item.ownCwd) : runCwd ? resolve(runCwd, item.ownCwd) : item.cwd;
+				const remote = launch?.remote ?? null;
 				writeLaunch({
 					key: `${id}:${index}`,
 					agent: row.agent ?? d.agent,
 					runId: id,
-					modelParam: item ? item.modelParam : launch?.modelParam,
-					kind: item ? item.kind : launch?.kind,
+					modelParam: launch?.modelParam,
+					kind: launch?.kind,
 					model: row.model,
 					thinking: row.thinking,
 					ok,
 					errorText: row.error ?? d.error,
 					durationMs: finiteMs(row.durationMs, d.durationMs, start !== undefined ? now - start : undefined),
 					mode: "async",
-					cwd,
+					cwd: remote ? session.cwd : runCwd,
 					remote,
 				});
 			});
