@@ -1,6 +1,6 @@
 # Proposal: stack packs, domain plugins and an optional pack gate
 
-Status: approved by the operator, 2026-12-20. Built: `development-dojo` 1.0.0, `steward-delegation` 1.2.0 and `steward-pack-gate` 1.1.0, on Claude Code, Codex, GitHub Copilot and pi. What is left is under "Order of work".
+Status: approved by the operator, 2026-12-20. Built: `development-dojo` 1.1.0, `steward-delegation` 1.2.0 and `steward-pack-gate` 1.1.0, on Claude Code, Codex, GitHub Copilot and pi. Nothing in this plan is left to build.
 
 Marks: **(operator decided)** was stated by the operator. Everything else is this document's proposal.
 
@@ -232,7 +232,7 @@ The script and its messages are the same on every harness. pi and GitHub Copilot
 |-|-|
 | `minimalism`, `python`, `go-naming`, `python-fastapi`, `vue` | `development-dojo`, first release. Each checklist is rewritten to one obligation per id |
 | `platform-native` | `references/` file of `code-minimalism-stack-pack` |
-| `go-htmx`, `angular` | `development-dojo`, second release |
+| `go-htmx`, `angular` | `development-dojo` 1.1.0, as `go-htmx-stack-pack` and `angular-stack-pack`. Each checklist is rewritten to one obligation per id |
 | `hatch-house-*` packs | Not ported |
 | `detect_stack.py`, binder pins | Skill descriptions; the repo gate file when gated |
 | `extends`, `exclude_rules`, seeding, stamps, hash ledger | Dropped |
@@ -269,10 +269,6 @@ The script and its messages are the same on every harness. pi and GitHub Copilot
 - **Sandboxes:** with the sandbox on, Claude Code and Codex let the agent write in the work tree, and their hooks can write to the home folder.
 - **Not tested:** a real compaction; hooks trusted through `/hooks` in place of the bypass option; whether Codex's interactive screen shows the gate's line; pi and Copilot with the plugin installed from the marketplace, in place of a local copy.
 - **Packs in use:** hatch has run stack packs in production for more than six months, and they work (operator).
-
-## Order of work
-
-1. The `go-htmx` and `angular` packs.
 
 ## Non-goals
 
