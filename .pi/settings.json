@@ -1,13 +1,13 @@
 {
   "subagents": {
     "agentOverrides": {
-      "steward.coder": { "model": "amorphic/claude-opus-5-5", "thinking": "medium" },
-      "steward.deep-reasoner": { "model": "amorphic/claude-opus-5-5", "thinking": "xhigh" },
+      "steward.coder": { "model": "amorphic/claude-opus-5-6", "thinking": "medium" },
+      "steward.deep-reasoner": { "model": "amorphic/claude-opus-5-6", "thinking": "xhigh" },
       "steward.mechanic": { "model": "amorphic/claude-haiku-5-5", "thinking": "medium" },
-      "steward.researcher": { "model": "amorphic/claude-sonnet-5-5", "thinking": "low" },
-      "steward.reviewer": { "model": "amorphic/claude-sonnet-5-5", "thinking": "high" },
-      "steward.writer": { "model": "amorphic/claude-sonnet-5-5", "thinking": "medium" },
-      "steward.top-reviewer": { "model": "amorphic/claude-opus-5-5", "thinking": "xhigh" }
+      "steward.researcher": { "model": "amorphic/claude-sonnet-5-6", "thinking": "low" },
+      "steward.reviewer": { "model": "amorphic/claude-sonnet-5-6", "thinking": "high" },
+      "steward.writer": { "model": "amorphic/claude-sonnet-5-6", "thinking": "medium" },
+      "steward.top-reviewer": { "model": "amorphic/claude-opus-5-6", "thinking": "xhigh" }
     }
   }
 }

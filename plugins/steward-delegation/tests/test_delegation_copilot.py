@@ -555,13 +555,13 @@ class CopilotSkillTests(unittest.TestCase):
     def test_skill_maps_each_role_to_model_and_effort(self):
         text = (COPILOT_SKILLS / "delegating" / "SKILL.md").read_text(encoding="utf-8")
         for role, model, effort in (
-            ("coder", "Claude Opus 5.5", "medium"),
-            ("deep-reasoner", "Claude Opus 5.5", "xhigh"),
-            ("reviewer", "Claude Sonnet 5.5", "high"),
-            ("researcher", "Claude Sonnet 5.5", "low"),
-            ("writer", "Claude Sonnet 5.5", "medium"),
+            ("coder", "Claude Opus 5.6", "medium"),
+            ("deep-reasoner", "Claude Opus 5.6", "xhigh"),
+            ("reviewer", "Claude Sonnet 5.6", "high"),
+            ("researcher", "Claude Sonnet 5.6", "low"),
+            ("writer", "Claude Sonnet 5.6", "medium"),
             ("mechanic", "Claude Haiku 5.5", "medium"),
-            ("top-reviewer", "Claude Opus 5.5", "xhigh"),
+            ("top-reviewer", "Claude Opus 5.6", "xhigh"),
         ):
             self.assertIn("| steward-delegation:{} | {} | `{}` |".format(role, model, effort), text)
         self.assertNotIn("family in the profile's name", text)
