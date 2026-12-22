@@ -22,20 +22,20 @@ import sys
 import unittest
 from pathlib import Path
 
-from test_pi_model_plan import mp
+from test_pi_model_plan import PlanTestCase, mp, model
 
-PI_SUBAGENTS_MIRRORED = "0.83.0"
+PI_SUBAGENTS_MIRRORED = "0.91.0"
 HELPER = Path(__file__).resolve().parent / "pi" / "resolve_model.mjs"
 
 # The mirrors that are not differential-tested here; re-read them on a version change.
 NON_DIFFERENTIAL_MIRRORS = (
-    "PS/src/agents/agents.js:1089-1148,1253-1273,1390-1403 (override layering, defaults, false clears)",
-    "PS/src/agents/agents.js:582-661 (findConfiguredProjectRoot)",
-    "PS/src/agents/agents.js:1627-1774,1907-1926,2269-2430 (agent discovery, runtime names, scan dirs)",
-    "PS/src/agents/agents.js:2579 (modelScope project ?? user)",
+    "PS/src/agents/agents.js:1177-1236,1302-1304,1359-1379,1499-1512 (override layering, defaults, false clears)",
+    "PS/src/agents/agents.js:583-662 (findConfiguredProjectRoot)",
+    "PS/src/agents/agents.js:1736-1883,2016-2035,2368-2529 (agent discovery, runtime names, scan dirs)",
+    "PS/src/agents/agents.js:2678 (modelScope project ?? user)",
     "PS/src/agents/agent-selection.js:1-21 (later sources replace earlier ones)",
-    "PS/src/runs/shared/model-scope.js:22-64,115-145 (modelScope globs and checks)",
-    "PS/src/runs/shared/child-tool-plan.js:48-57 (:level suffix)",
+    "PS/src/runs/shared/model-scope.js:19-61,112-137 (modelScope globs and checks)",
+    "PS/src/runs/shared/child-tool-plan.js:47-56 (:level suffix)",
 )
 
 
@@ -93,6 +93,8 @@ def mutations(provider, mid):
     ]
 
 
+# Every catalog provider is known to Pi, whichever models are available (knownModelProviders).
+KNOWN_PROVIDERS = sorted({p for p, _ in CATALOG})
 PREFERRED = (None, "anthropic", "amorphic", "ollama-cloud", "Ollama-Cloud")
 
 
@@ -142,8 +144,8 @@ def wire_corpus(resolve_cases, normalize_cases):
             index[key] = len(avails)
             avails.append([list(pair) for pair in key])
         rows.append([case["model"], index[key], case["preferred"]])
-    return {"avails": avails, "resolve": rows, "normalize": normalize_cases, "package": PACKAGE_NAMES,
-            "frontmatter": FRONTMATTER}
+    return {"avails": avails, "known": KNOWN_PROVIDERS, "resolve": rows, "normalize": normalize_cases,
+            "package": PACKAGE_NAMES, "frontmatter": FRONTMATTER}
 
 
 PACKAGE_NAMES = ["steward", "Steward", "STEWARD", "steward.", ".steward", " steward ", "-Steward-", "my pkg",
@@ -165,18 +167,29 @@ FRONTMATTER = [
     "---\nkey_with-dash: v\nempty:\nlast: |\n",
     "---\nname:   steward.coder   \ndescription:\tx\t\n---\n",
     "---\nname: a\u2028b\ndescription: x\n---\n",
-    # Comment lines are skipped outside | and > blocks (pi-subagents 0.83.0 frontmatter.js:96-99).
+    # Comment lines are skipped outside | and > blocks (PS/src/agents/frontmatter.js:93-96).
     "---\n# leading comment\nname: x\n  # indented comment\nmodel: y\n---\n",
     "---\ntools:\n  - read\n  # not an item\n  - bash\nmodel: x/y\n---\n",
     "---\ndescription:\n  one\n# column-0 comment\n  two\nmodel: x/y\n---\n",
     "---\nname: |\n  line one\n  # kept in a literal block\nmodel: x/y\n---\n",
     "---\nname: >\n  one\n  # kept in a folded block\nthinking: high\n---\n",
     "---\nname:\n#only a comment\nmodel: x/y\n---\n",
-    # Quoted name lists keep their item quotes (frontmatter.js:128-132).
+    # Quoted name lists keep their item quotes (frontmatter.js:116-120).
     "---\ntools: \"read\", \"bash\"\nexcludeTools: 'a','b'\nextensions: \"x\" ,\"y\"\n---\n",
     "---\ntools: \"read\"\nmutationTools: \"write, edit\"\nsubagentOnlyExtensions: 'p', 'q'\n---\n",
     "---\nname: \"a\", \"b\"\nmodel: 'x', 'y'\ndescription: \"\n---\n",
     "---\ntools: \"\nmodel: '\n---\n",
+    # Exactly-empty lines belong to any pending block; edge blank lines are dropped
+    # (PS/src/agents/frontmatter.js:97-101,142-160).
+    "---\ndescription:\n\n  lead blank\nmodel: x/y\n---\n",
+    "---\ndescription:\n  one\n\n  two\nmodel: x/y\n---\n",
+    "---\naliases:\n  - a\n\n  - b\nmodel: x/y\n---\n",
+    "---\ndescription:\n  one\n\n\nmodel: x/y\n---\n",
+    "---\ndescription:\n  one\n\n---\n",
+    "---\ndescription:\n\n\nmodel: x/y\n---\n",
+    "---\ndescription:\n  one\n  \n\n  two\n\n  \nmodel: x/y\n---\n",
+    "---\ndescription:\n   \nmodel: x/y\n---\n",
+    "---\ndescription:\n\n   \nmodel: x/y\n---\n",
 ]
 
 
@@ -282,7 +295,7 @@ class ResolverDriftGuardTests(unittest.TestCase):
         for case, js in zip(self.resolve_cases, self.js["resolve"]):
             avail = [{"provider": p, "id": i} for p, i in case["avail"]]
             request = case["model"].strip()  # resolveSubagentModelOverride trims first
-            py = mp.resolve_subagent_model(request, avail, case["preferred"]) or request
+            py = mp.resolve_subagent_model(request, avail, case["preferred"], KNOWN_PROVIDERS) or request
             if py != js:
                 mismatches.append((case["model"], case["preferred"], len(case["avail"]), py, js))
         self.assertEqual(mismatches[:10], [],
@@ -309,6 +322,27 @@ class ResolverDriftGuardTests(unittest.TestCase):
     def test_frontmatter_matches(self):
         for text, js in zip(FRONTMATTER, self.js["frontmatter"]):
             self.assertEqual(mp.parse_frontmatter(text), js, "%s: %r" % (MIRROR_DRIFT, text))
+
+
+class KnownProviderTests(PlanTestCase):
+    """A `provider/` prefix names a provider Pi knows, even one with no available model
+    (isRegisteredProvider, PS/src/runs/shared/model-resolution.js:91-95)."""
+
+    MODELS = [model("anthropic/claude-opus-5-5", available=False),
+              model("openrouter/anthropic/claude-opus-5-5"), model("openai-codex/gpt-6.1-sol")]
+
+    def test_a_known_provider_without_credentials_is_not_another_providers_copy(self):
+        available = [m for m in self.MODELS if m["available"]]
+        self.assertIsNone(mp.resolve_subagent_model("anthropic/claude-opus-5-5", available, None, ["anthropic"]))
+        self.assertEqual(mp.resolve_subagent_model("anthropic/claude-opus-5-5", available, None, []),
+                         "openrouter/anthropic/claude-opus-5-5")
+
+    def test_the_pin_is_reported_unresolved(self):
+        self.user_settings({"subagents": {"agentOverrides": {"steward.coder": {"model": "anthropic/claude-opus-5-5"}}}})
+        result = self.run_plan(models=self.MODELS)
+        coder = result["roles"]["coder"]["effective"]
+        self.assertEqual((coder["model"], coder["available"]), ("anthropic/claude-opus-5-5", False))
+        self.assertTrue(self.findings(result, code="effective-model-unavailable", role="coder"))
 
 
 if __name__ == "__main__":

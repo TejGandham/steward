@@ -81,10 +81,10 @@ function hardGate() {
 let callCounter = 0;
 const call = (toolName, input) => ({ type: "tool_call", toolCallId: `c${++callCounter}`, toolName, input });
 const write = (path = "/some/project/src/a.txt") => call("write", { path, content: "x" });
-const subagentResult = (input, isError = false) => ({
+const subagentResult = (input, isError = false, toolName = "subagent") => ({
 	type: "tool_result",
 	toolCallId: `c${++callCounter}`,
-	toolName: "subagent",
+	toolName,
 	input,
 	content: [{ type: "text", text: "ok" }],
 	isError,
@@ -123,6 +123,8 @@ test("warns when pi-subagents is not loaded", async () => {
 	const event = promptEvent();
 	await fire("before_agent_start", event);
 	assert.match(event.systemPromptOptions.sections.steward, /STEWARD WARNING: the pi-subagents extension is not loaded/);
+	// With `pi --tools read,bash`, pi 1.10.0 registers no pi-subagents tool at all.
+	assert.match(event.systemPromptOptions.sections.steward, /tool allowlist \(`pi --tools`\)/);
 });
 
 test("appends to a prompt another extension already replaced", async () => {
@@ -144,8 +146,10 @@ test("hard mode: a direct write past the limit is blocked until a subagent launc
 	assert.match(blocked.reason, /direct edit #11/);
 	assert.match(blocked.reason, /steward\.coder(?![\w-])/);
 
-	// a management call is not a delegation
-	await fire("tool_result", subagentResult({ action: "list" }));
+	// a management call is not a delegation, and neither is a workflow that is only validated
+	await fire("tool_result", subagentResult({}, false, "subagent_agents"));
+	assert.equal((await fire("tool_call", write())).block, true);
+	await fire("tool_result", subagentResult({ file: "/w.js", validate: true }, false, "subagent_workflow"));
 	assert.equal((await fire("tool_call", write())).block, true);
 
 	// a launch pi-subagents rejected is not a delegation either
@@ -157,9 +161,23 @@ test("hard mode: a direct write past the limit is blocked until a subagent launc
 	prime(id);
 	assert.equal((await fire("tool_call", write())).block, true);
 
-	// resuming a retained child counts
-	await fire("tool_result", subagentResult({ action: "resume", id: "r1", message: "go on" }));
-	assert.equal(await fire("tool_call", write()), undefined);
+});
+
+test("hard mode: a parallel launch, a workflow and a continued run each clear the block", async () => {
+	hardGate();
+	const { fire, id } = load();
+	for (const [toolName, input] of [
+		["subagent", { tasks: [{ agent: "steward.mechanic", task: "x" }] }],
+		["subagent_workflow", { file: "/w.js" }],
+		["subagent_resume", { id: "r1", message: "go on" }],
+	]) {
+		prime(id);
+		assert.equal((await fire("tool_call", write())).block, true, toolName);
+		await fire("tool_result", subagentResult(input, true, toolName));
+		assert.equal((await fire("tool_call", write())).block, true, `${toolName} refused`);
+		await fire("tool_result", subagentResult(input, false, toolName));
+		assert.equal(await fire("tool_call", write()), undefined, toolName);
+	}
 });
 
 test("without pi-subagents the delegation gate only reminds", async () => {
@@ -205,8 +223,8 @@ test("subagent registered but not active: the delegation gate only reminds", asy
 	assert.match(note, /direct edit #11/);
 	assert.doesNotMatch(note, /was not run/);
 	assert.match(note, NOT_AVAILABLE_NOTE);
-	assert.match(note, /"toolActivation": "eager"/);
-	assert.match(note, /\/reload/);
+	// pi-subagents 0.91.0 refuses to load a config that holds the removed `toolActivation` key.
+	assert.doesNotMatch(note, /toolActivation/);
 	assert.doesNotMatch(note, /STEWARD WARNING: the pi-subagents extension is not loaded/);
 });
 
@@ -218,11 +236,10 @@ test("subagent registered but not active: no missing-extension warning in the ed
 	assert.doesNotMatch(event.systemPromptOptions.sections.steward, /STEWARD WARNING: the pi-subagents extension is not loaded/);
 });
 
-test("only the subagents_enable loader active: a write past the limit is blocked", async () => {
+test("other subagent tools without `subagent` cannot delegate: the gate only reminds", async () => {
 	hardGate();
-	const { fire, id } = load({ active: ["read", "bash", "edit", "write", "subagents_enable"] });
-	prime(id);
-	assert.equal((await fire("tool_call", write())).block, true);
+	const { fire, id } = load({ active: ["read", "bash", "edit", "write", "subagent_wait", "subagents_enable"] });
+	assert.match(await pastLimitWriteNote(fire, id), NOT_AVAILABLE_NOTE);
 });
 
 test("subagent active: a write past the limit is blocked", async () => {
@@ -370,16 +387,19 @@ test("fails open when python cannot start", async () => {
 });
 
 test("launchesWork", () => {
-	assert.equal(launchesWork({ agent: "steward.coder", task: "x" }), true);
-	assert.equal(launchesWork({ workflow: true }), true);
-	assert.equal(launchesWork({ workflow: "review", args: {} }), true);
-	assert.equal(launchesWork({ action: "list" }), false);
-	assert.equal(launchesWork({ action: "status", agent: "x" }), false);
-	assert.equal(launchesWork({ action: "resume", id: "r1" }), true);
-	// pi-subagents 0.83.0 top-level parallel and chain modes (PS/src/extension/schemas.js:279-281)
-	assert.equal(launchesWork({ tasks: [{ agent: "steward.coder", task: "x" }] }), true);
-	assert.equal(launchesWork({ chain: [{ agent: "steward.coder", task: "x" }] }), true);
-	assert.equal(launchesWork({ tasks: [] }), false);
-	assert.equal(launchesWork({}), false);
-	assert.equal(launchesWork(undefined), false);
+	assert.equal(launchesWork("subagent", { agent: "steward.coder", task: "x" }), true);
+	assert.equal(launchesWork("subagent", { tasks: [{ agent: "steward.coder", task: "x" }] }), true);
+	assert.equal(launchesWork("subagent", { tasks: [] }), false);
+	assert.equal(launchesWork("subagent", {}), false);
+	assert.equal(launchesWork("subagent", undefined), false);
+	// With workflow scripts disabled, steps in order go in `options.chain` (pi-subagents 0.91.0
+	// docs/tool-reference.md, launch options).
+	assert.equal(launchesWork("subagent", { options: { chain: [{ agent: "steward.coder", task: "x" }] } }), true);
+	assert.equal(launchesWork("subagent_workflow", { file: "/w.js" }), true);
+	assert.equal(launchesWork("subagent_workflow", {}), true);
+	assert.equal(launchesWork("subagent_workflow", { file: "/w.js", validate: true }), false);
+	assert.equal(launchesWork("subagent_resume", { id: "r1", message: "go on" }), true);
+	for (const tool of ["subagent_agents", "subagent_status", "subagent_wait", "subagent_stop", "subagent_launch", "write"]) {
+		assert.equal(launchesWork(tool, { agent: "steward.coder", task: "x" }), false, tool);
+	}
 });
