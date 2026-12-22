@@ -1,7 +1,7 @@
 """Operator decision 2026-10-12: Claude Opus never runs at max effort or
-thinking. The top reviewer runs Opus 5.5 at xhigh on Claude Code, pi and
+thinking. The top reviewer runs Opus 5.6 at xhigh on Claude Code, pi and
 GitHub Copilot (skills/delegating/routing.md, section "Top reviewer on Opus
-5.5 xhigh; Opus never at max (operator decision 2026-10-12)").
+xhigh; Opus never at max (operator decision 2026-10-12)").
 
 This half checks what ships in steward-delegation: the agent profiles, the
 Claude, pi and Copilot edicts and routing.md. The repo root's

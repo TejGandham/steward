@@ -8,7 +8,7 @@ import unittest
 from helpers import PLUGIN_ROOT
 
 NAME = "steward-delegation"
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 DISPLAY_NAME = "Steward Delegation"
 MANIFESTS = (
     ".claude-plugin/plugin.json",

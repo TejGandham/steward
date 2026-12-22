@@ -52,9 +52,9 @@ def _frontmatter(path):
 class PiAgentProfileTests(unittest.TestCase):
     MODEL_MAP = {
         "haiku": "anthropic/claude-haiku-5-5",
-        "opus": "anthropic/claude-opus-5-5",
-        "sonnet": "anthropic/claude-sonnet-5-5",
-        "fable": "anthropic/claude-fable-5-1",
+        "opus": "anthropic/claude-opus-5-6",
+        "sonnet": "anthropic/claude-sonnet-5-6",
+        "fable": "anthropic/claude-fable-5-2",
     }
 
     def test_same_profiles_as_claude(self):

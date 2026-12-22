@@ -52,6 +52,8 @@ CATALOG = [
     model(SONNET),
     model(HAIKU),
     model("amorphic/claude-fable-5-1"),
+    model("anthropic/claude-opus-5-6"),
+    model("anthropic/claude-sonnet-5-6"),
     model("anthropic/claude-opus-5-5"),
     model("anthropic/claude-sonnet-5-5"),
     model("anthropic/claude-haiku-5-5"),
@@ -469,7 +471,7 @@ class FindingTests(PlanTestCase):
         self.assertTrue(all(f["source"] == path for f in stale))
         self.assertTrue(any("steward.coder" in f["message"] for f in stale))
         # stale keys are not applied
-        self.assertEqual(result["roles"]["coder"]["effective"]["model"], "anthropic/claude-opus-5-5")
+        self.assertEqual(result["roles"]["coder"]["effective"]["model"], "anthropic/claude-opus-5-6")
 
     def test_model_scope(self):
         self.user_plan(OPERATOR_PLAN)
@@ -562,7 +564,7 @@ class EffectiveBindingTests(PlanTestCase):
         result = self.run_plan()
         coder = result["roles"]["coder"]["effective"]
         # frontmatter outranks subagents.defaultModel and defaultThinking
-        self.assertEqual((coder["model"], coder["thinking"]), ("anthropic/claude-opus-5-5", "medium"))
+        self.assertEqual((coder["model"], coder["thinking"]), ("anthropic/claude-opus-5-6", "medium"))
         self.assertNotEqual(coder["modelSource"]["file"], user)
 
     def test_user_then_project_precedence(self):
@@ -643,7 +645,7 @@ class EffectiveBindingTests(PlanTestCase):
         cwd = self.home / "scratch"
         cwd.mkdir()
         coder = self.run_plan(cwd=cwd)["roles"]["coder"]["effective"]
-        self.assertEqual(coder["model"], "anthropic/claude-opus-5-5")
+        self.assertEqual(coder["model"], "anthropic/claude-opus-5-6")
 
     def test_effective_available_flag(self):
         self.user_settings({"subagents": {"agentOverrides": {"steward.coder": {"model": "openai/gpt-6.1-nocreds"}}}})
